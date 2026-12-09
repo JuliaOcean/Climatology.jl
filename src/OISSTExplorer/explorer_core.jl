@@ -1,6 +1,6 @@
 # Generic, dataset-independent logic of the interactive explorers: no Makie, no widgets, no data access.
 # The notebook keeps the Observables and calls these functions, then writes the result into them.
-#   * the display frame (M5): data longitude 0-360 <-> display longitude -160...200 (centre 20E), the column order of the
+#   * the display frame: data longitude 0-360 <-> display longitude -160...200 (centre 20E), the column order of the
 #     displayed grid, wrapped -180...180 labels, and the longitude / latitude ticks
 #   * resolve_range: the "Dates:" text -> full record, a day-index range, or an error message
 #   * PolyState and poly_*: polygon editing rules (add, close, undo, clear) and the status line text
@@ -8,9 +8,9 @@
 #   * map interaction modes: toggle_mode, click_action, propose_point, accept_point
 #   * crop_ranges, export_slug: the pixel window of a figure rectangle in a rendered image, and file-name pieces
 #   * build_snapshot, write_snapshot, snapshot_name: the plain, self-describing data snapshot written to a .jld2 file
-#   * real_path, validate_output_dir, resolve_output_dir, prepare_output: the output-folder guard (M7): symlink-aware, nothing is created before it passes
+#   * real_path, validate_output_dir, resolve_output_dir, prepare_output: the output-folder guard: symlink-aware, nothing is created before it passes
 #   * contour_xlabel: the map's x label that names the active contour overlays
-#   * quantity_name, quantity_definition, map_title, series_quantity, provenance_text: the four quantity names (M6) and the provenance line
+#   * quantity_name, quantity_definition, map_title, series_quantity, provenance_text: the four quantity names and the provenance line
 #   * density_bands, band_outline, density_title, density_note: the density panel's stacked red / blue bands, their polygons and the title
 #   * value_density: a Gaussian kernel density estimate of a sample (optionally split in two classes that add up to the whole)
 module ExplorerCore
@@ -408,7 +408,7 @@ function export_slug(parts...)
     return join(filter(!isempty, [clean(p) for p in parts]), "_")
 end
 
-# ---- Output location guard (M7) -----------------------------------------------------------------------
+# ---- Output location guard -----------------------------------------------------------------------
 #
 # Every file the app writes goes to ONE output folder. The folder is checked before anything is created: it must not be, lie
 # inside, or contain a protected (data) folder, compared after resolving symbolic links and `..` component by component, also
@@ -676,7 +676,7 @@ left out (see `export_slug`).
 dashboard_name(map_variable, map_date, series_tag; clean = false) =
     export_slug("oisst_dashboard", clean ? "clean" : "", map_variable, map_date, series_tag) * ".png"
 
-# ---- Activity log (M10d) ----------------------------------------------------------------------------------
+# ---- Activity log ----------------------------------------------------------------------------------
 #
 # What happened in this session, newest first: exports (done or failed), warnings, refusals, data and source changes. Plain
 # values only, kept in memory by the caller. It is NOT part of a data snapshot: `build_snapshot` takes named sections only and
@@ -718,7 +718,7 @@ function activity_add(log::AbstractVector{ActivityEntry}, severity::Symbol, mess
     return out
 end
 
-# ---- Activity events (M10f step 5) ----------------------------------------------------------------------------------
+# ---- Activity events ----------------------------------------------------------------------------------
 
 """
     poly_log_event(prev_closed, closed, nverts) -> Union{Nothing,String}
@@ -747,7 +747,7 @@ clipped (`clip_paths_in`), or `"no Zarr store"` when there is no reason.
 native_unavailable_text(mode, reason; path_chars::Integer = 40) = string(mode) == "demo" ? "Native series: not used in demo mode" :
     "Native series unavailable: " * (isempty(strip(String(reason))) ? "no Zarr store" : clip_paths_in(reason, path_chars))
 
-# ---- Text windows (M10f): the Details and Activity groups ---------------------------------------------------------------
+# ---- Text windows: the Details and Activity groups ---------------------------------------------------------------
 #
 # A group body shows a fixed number of lines and an offset into the full text (the ▲ ▼ buttons change the offset). The text is wrapped here, to a number of
 # characters, so that the number of lines is known and no label wraps by itself. All plain functions; the widget is `add_scroll_text!` in explorer_makie.jl.
@@ -860,7 +860,7 @@ handle is dragged, after a refusal, after a failed read), "(map shows <date>)". 
 cursor_readout(cursor_date, map_date) = map_date === nothing ? "Cursor: $(cursor_date)  (no map yet)" :
     cursor_date == map_date ? "Cursor: $(cursor_date)" : "Cursor: $(cursor_date)  (map shows $(map_date))"
 
-# ---- Series title and in-plot insert (M10f) ---------------------------------------------------------------------------
+# ---- Series title and in-plot insert ---------------------------------------------------------------------------
 
 """
     series_title(shown, kind) -> String
@@ -922,7 +922,7 @@ end
 box_centre(box) = length(box) >= 3 ? (lon = (box[1][1] + box[3][1]) / 2, lat = (box[1][2] + box[3][2]) / 2) : nothing
 
 
-# ---- Details panel text (M10c) ----------------------------------------------------------------------------
+# ---- Details panel text ----------------------------------------------------------------------------
 
 """
     details_text(; mode, oisst_path_env, input_path, zarr_dir, zarr_coverage, map_source, series_source, series_range, nday, map_variable,
@@ -1025,7 +1025,7 @@ function contour_xlabel(entries; base = "longitude")
     return isempty(parts) ? base : base * "   |   contours: " * join(parts, ", ")
 end
 
-# ---- Names of the plotted quantities, and the provenance line (M6) -----------------------------------------
+# ---- Names of the plotted quantities, and the provenance line -----------------------------------------
 #
 # Four distinct quantities, four fixed names: no label may use one ambiguous "SST anomaly" for two of them.
 #   map variable "sst"            -> NAME_SST

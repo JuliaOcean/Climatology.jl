@@ -99,10 +99,10 @@ end
     @test !ispath("/fake/data/exports")
 end
 
-# ---- The map path (BE3): clamp, refusals, source switch, read errors, contours ------------------------------------------------------------------
+# ---- The map path: clamp, refusals, source switch, read errors, contours ------------------------------------------------------------------
 # Days: index 1 = 2020-01-28 ... index 6 = 2020-02-02 (the last Zarr day) ... index 9 = 2020-02-05. Zarr anomaly of index t is 9 + t - (month), SST 9 + t; a file map is the file number.
 # `set_close_to!` is what the date slider's ▲ ▼ buttons and a release after a drag do: it commits a day. A drag in progress (the cursor ahead of the map) cannot be driven
-# headless: setting `selected_index` commits the day too. It stays on the Pluto checklist; the cursor readout itself is tested through refusals and failed reads below.
+# headless: setting `selected_index` commits the day too. The cursor readout itself is tested through refusals and failed reads below.
 day!(h, k) = set_close_to!(h.day_slider, k)
 clamp_msg(asked) = "Zarr store ends 2020-02-02; showing 2020-02-02 instead of $(asked). Choose NetCDF files for later dates."
 const ANOM_REFUSAL = "The provided anomaly is only in the NetCDF files; choose NetCDF files or another field."
@@ -173,7 +173,6 @@ end
     @test h.map_shown[] == (date = Date(2020, 2, 2), variable = "sst") && h.refusal[] === nothing && h.day_slider.value[] == 6
     h.var_menu.i_selected[] = 1; day!(h, 5)
     @test h.map_shown[] == (date = Date(2020, 2, 1), variable = "anom_recompute") && all(==(12.0f0), app.map_obs.z[])
-    # (the status line still holds the clamp message of the SST step: a later load does not clear it, finding F13, pinned in the last testset)
     h.var_menu.i_selected[] = 2; day!(h, 4); @test n_refusals(h) == 2                              # a new refusal after the state was left is logged again
     # under NetCDF the provided anomaly is served
     h.map_source[] = :files
@@ -191,12 +190,12 @@ end
     h.map_source[] = :zarr                                                                      # back to Zarr while on day 9: the slider goes to the last Zarr day
     @test h.day_slider.value[] == 6 && h.map_used[] === :zarr && h.map_loaded[] == (6, :zarr) && h.map_shown[].date == Date(2020, 2, 2)
     @test h.map_status[] == clamp_msg("2020-02-05")
-    @test messages(h)[1:2] == ["Map source: Zarr store", clamp_msg("2020-02-05")]                  # the load runs first, so its entry is under the "Map source" entry (F15)
+    @test messages(h)[1:2] == ["Map source: Zarr store", clamp_msg("2020-02-05")]                  # the load runs first, so its entry is under the "Map source" entry
     # a failing file read when the source is switched: the map on screen (and its source) stay
     day!(h, 4); fail_files!(true); h.map_source[] = :files
     @test h.map_used[] === :zarr && h.map_loaded[] == (4, :zarr) && h.map_shown[].date == Date(2020, 1, 31)
     @test startswith(h.map_status[], "Could not read 2020-01-31 (anom_recompute) from the NetCDF files: ")
-    @test messages(h)[1] == "Map source: NetCDF files" && h.activity[][2].severity === :warning && startswith(h.activity[][2].message, "Could not read 2020-01-31")   # F15 again
+    @test messages(h)[1] == "Map source: NetCDF files" && h.activity[][2].severity === :warning && startswith(h.activity[][2].message, "Could not read 2020-01-31")
     fail_files!(false)
     h.map_source[] = :zarr; reset_reads!()
 end
@@ -211,7 +210,7 @@ end
     @test h.cursor_text[] == "Cursor: 2020-01-31  (map shows 2020-01-30)" && length(h.activity[]) == n0 + 1 && h.activity[][1].severity === :warning   # one warning entry
     day!(h, 4); @test length(h.activity[]) == n0 + 1                                              # the same failure again: deduplicated
     day!(h, 5); @test occursin("Could not read 2020-02-01", h.map_status[]) && length(h.activity[]) == n0 + 2      # another day: a new entry
-    # F16: the slider stays on the day whose read failed, and asking for that day again does not retry (the slider's value does not change) ...
+    # The slider stays on the day whose read failed, and asking for that day again does not retry (the slider's value does not change) ...
     fail_zarr!(false); day!(h, 5); @test h.day_slider.value[] == 5 && h.map_shown[].date == Date(2020, 1, 30) && h.cursor_text[] == "Cursor: 2020-02-01  (map shows 2020-01-30)"
     day!(h, 6); @test h.map_shown[].date == Date(2020, 2, 2)                                      # ... another day, or a change of field or source, loads
     reset_reads!()
@@ -239,10 +238,9 @@ end
     @test h.map_shown[].date == Date(2020, 1, 30)
 end
 
-# Current behaviour that the review found (notes/review_session19.md and plan_build_explorer.md §10). They are pinned here so that the fixes in BE6 change them on purpose.
-@testset "map path: current behaviour pinned for BE6 (F14 cleared range, F18 stale read warning; F9 and F13 are fixed)" begin
+@testset "map path: clamps, stale status messages and cleared ranges" begin
     app = build(); h = app.handles
-    # F9 (fixed): ▲ at the Zarr end clamps back to the day that is already on screen without reading it again; coming from another day reads it once
+    # ▲ at the Zarr end clamps back to the day that is already on screen without reading it again; coming from another day reads it once
     reset_reads!(); day!(h, 7)
     @test zarr_reads() == 0 && file_reads() == 0 && h.day_slider.value[] == 6 && h.map_loaded[] == (6, :zarr) && h.map_status[] == clamp_msg("2020-02-03") && all(==(13.0f0), app.map_obs.z[])
     @test h.cursor_text[] == "Cursor: 2020-02-02" && h.refusal[] === nothing && !h.clamping[]
@@ -253,20 +251,20 @@ end
     # a provided-anomaly refusal does not clamp at all, so nothing is skipped or read
     reset_reads!(); h.var_menu.i_selected[] = 2; day!(h, 7); @test zarr_reads() == 0 && h.refusal[] === :anom_not_in_zarr
     app = build(); h = app.handles; day!(h, 7)
-    # F13 (fixed): the clamp message goes away with the next successful load of another day; its Activity entry stays
+    # The clamp message goes away with the next successful load of another day; its Activity entry stays
     @test h.map_status[] == clamp_msg("2020-02-03")
     day!(h, 3); @test h.map_shown[].date == Date(2020, 1, 30) && h.map_loaded[] == (3, :zarr)
     @test h.map_status[] == "" && clamp_msg("2020-02-03") in messages(h)
     day!(h, 9); @test h.map_status[] == clamp_msg("2020-02-05")                                    # a new clamp writes its own message again
     fail_zarr!(true); day!(h, 4); fail_zarr!(false)                                                # a failed read replaces it with its own, which a later success also clears
     @test startswith(h.map_status[], "Could not read 2020-01-31"); day!(h, 3)
-    # F18 (fixed): the read-error warning goes away with the next successful load, like a refusal or clamp message; its Activity entry stays
+    # The read-error warning goes away with the next successful load, like a refusal or clamp message; its Activity entry stays
     @test h.map_shown[].date == Date(2020, 1, 30) && h.map_status[] == ""
     @test any(startswith("Could not read 2020-01-31"), messages(h))
     # a warning that a later message replaced is not cleared by mistake: the status line only loses its own text
     fail_zarr!(true); day!(h, 4); fail_zarr!(false); h.notice!(:info, "other text"); day!(h, 3)
     @test h.map_status[] == "other text"
-    # F14 (fixed): clearing a Dates range that caused a refusal reloads the day on the slider, so slider, cursor and map agree again (here: clamped to the last Zarr day)
+    # Clearing a Dates range that caused a refusal reloads the day on the slider, so slider, cursor and map agree again (here: clamped to the last Zarr day)
     app2 = build(); h2 = app2.handles; h2.apply_range!("2020-02-03, 2020-02-05")
     @test h2.refusal[] === :not_on_axis && h2.day_slider.value[] == 7                              # the refusal itself is unchanged
     reset_reads!(); h2.apply_range!("")
@@ -280,7 +278,7 @@ end
     @test h3.day_slider.value[] == 6 && h3.refusal[] === nothing && h3.cursor_text[] == "Cursor: 2020-02-02"
 end
 
-# ---- The series path (BE4): selection, sources, display modes, running mean, classification, Dates box, location box, contour levels ------------------------
+# ---- The series path: selection, sources, display modes, running mean, classification, Dates box, location box, contour levels ------------------------
 # Fake series: a native cell north of the equator has SST 10.1 ... 10.6 on the six store days (south of it is "land"), the fake calc takes the mean of the series as
 # its climatology (anomaly -0.25 ... +0.25, "hot" from 0.1 up: 4 blue and 2 red days). The box series has SST 21 ... 26 (anomaly -2.5 ... +2.5: 3 and 3).
 ys(h) = [Float64(p[2]) for p in h.series_pts[]]
@@ -457,7 +455,7 @@ end
     h.sst_level_box.stored_string[] = ""; @test h.sst_level[] === nothing && !h.ov[2].visible[]
 end
 
-# ---- Exports, the snapshot, Details after them (BE4) -------------------------------------------------------------------------------------------------
+# ---- Exports, the snapshot, Details after them -------------------------------------------------------------------------------------------------
 JLD2 = Climatology.JLD2
 wait_for(f; t = 60.0) = timedwait(f, t; pollint = 0.05) === :ok
 
@@ -488,7 +486,7 @@ wait_for(f; t = 60.0) = timedwait(f, t; pollint = 0.05) === :ok
     @test pol["closed"] == true && pol["verts"] == Float64[150 20; 160 20; 160 30]
 end
 
-@testset "exports: the snapshot records the source the map was read from, not the menu choice (F5)" begin
+@testset "exports: the snapshot records the source the map was read from, not the menu choice" begin
     out = mktempdir(); app = build(; out = out); h = app.handles; ex = app.export_png; dir = joinpath(out, "exports")
     day!(h, 3); fail_files!(true); h.map_source[] = :files                                       # the NetCDF read fails: the Zarr map of day 3 stays on screen
     @test h.map_source[] === :files && h.map_used[] === :zarr && h.map_shown[].date == Date(2020, 1, 30)
@@ -552,8 +550,8 @@ end
 end
 
 has_series_line(h) = any(startswith("Series:"), split(h.details_text[], "\n"))     # the "Series:" line is left out when there is no series text
-# F3 (fixed in BE6): after a selection that gives no series (land, a failed read) Details must not keep the series sentence of the previous series
-@testset "series path: no series, no stale series text in Details (F3)" begin
+# After a selection that gives no series (land, a failed read) Details must not keep the series sentence of the previous series
+@testset "series path: no series, no stale series text in Details" begin
     h = build().handles
     h.select_at!(100.3, 40.2); @test occursin("Native 0.25° cell at centre (100.375°E, 40.125°N)", details_line(h, "Series"))
     h.select_at!(100.3, -20.0)                                                                   # land
@@ -565,7 +563,7 @@ has_series_line(h) = any(startswith("Series:"), split(h.details_text[], "\n"))  
     reset_reads!()
 end
 
-# ---- The polygon, the polygon series, the accordion (BE5) ---------------------------------------------------------------------------------------------
+# ---- The polygon, the polygon series, the accordion ---------------------------------------------------------------------------------------------
 const SQ = Point2f[(150, 20), (160, 20), (160, 30), (150, 30)]                       # 1600 native cells (0.25°), 150.125 to 159.875°E, 20.125 to 29.875°N
 polybtn(app, label) = only(filter(b -> b isa Makie.Button && b.label[] == label, app.fig.content))
 function click_map!(app, lon, lat)                                                    # a left click on the map at display (lon, lat), through the figure's own mouse events
@@ -733,10 +731,6 @@ end
     @test Makie.colorbuffer(app.fig) isa AbstractMatrix                                                       # and the figure still renders
 end
 
-# ---- F12 (amendment H): the cursor box and the insert box stay inside the series axis -----------------------------------------------------------------
-# add_inset_text! does not measure the text (6.0 px per character plus 12), so the check is on the boxes as drawn: right edge inside the axis, for the three display
-# modes and the three insert kinds, and for the longest texts the app writes (the cursor readout with "(map shows ...)" and a polygon insert across 0 digits).
-# Whether the boxes cover the start of a real SST curve is a visual question (renders in /tmp, looked at by Gael).
 inset_rects(h) = [p[1][] for p in h.ax_ts.scene.plots if p isa Makie.Poly && Makie.transformation(p).translation[][3] == 100]   # cursor box, insert box
 inset_texts(h) = [only(p.text[]) for p in h.ax_ts.scene.plots if p isa Makie.Text && Makie.transformation(p).translation[][3] == 101]   # what they draw
 @testset "insets: the cursor box and the insert box stay inside the axis (3 modes x 3 insert kinds, longest texts)" begin
@@ -756,7 +750,7 @@ inset_texts(h) = [only(p.text[]) for p in h.ax_ts.scene.plots if p isa Makie.Tex
     end
     # the longest texts: the cursor readout of a refused request names the map's day too, and the longest polygon insert the series accepts (one side of 0°E,
     # 500 x 500 cells = 250,000, the bounding box limit) has two long ranges, built here by the real `series_insert`. The box clips its text to what the axis
-    # leaves it (F19, `add_inset_text!`): whole text in the two single-axis modes, clipped with "…" in "Anomaly + SST" (a narrower axis), always inside the axis.
+    # leaves it (`add_inset_text!`): whole text in the two single-axis modes, clipped with "…" in "Anomaly + SST" (a narrower axis), always inside the axis.
     longest = ExplorerCore.series_insert(:polygon, (cells = 250000, lon = (20.125, 144.875), lat = (-62.375, 62.375)))
     @test longest == "Polygon area, 250000 cells, 20.125–144.875°E, 62.375°S–62.375°N"
     for mi in 1:3

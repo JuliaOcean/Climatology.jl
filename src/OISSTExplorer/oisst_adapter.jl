@@ -3,7 +3,7 @@
 # produce and calls these functions; the generic layers (explorer_core.jl, explorer_makie.jl) never see it.
 #   * map_sources: which map sources exist (Zarr store opened or not)
 #   * map_check, map_field: the map of one day (field, colour range, colormap, title) from Zarr or the daily NetCDF files. The source is
-#     strict (M10f): Zarr means the Zarr store only and NetCDF the daily files only, there is no silent fallback from one to the other.
+#     strict: Zarr means the Zarr store only and NetCDF the daily files only, there is no silent fallback from one to the other.
 #     `map_check` says, without reading, whether a source can serve a request; `map_field` throws for a request it cannot serve.
 #   * zarr_coverage, newer_file_days, start_index: what the Zarr store covers, how many file days lie after it, and the day the app starts on
 #   * zarr_clamp: under Zarr, a day after the end of the store is not refused: the app moves the slider to the last Zarr day instead

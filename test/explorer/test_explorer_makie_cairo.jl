@@ -41,7 +41,7 @@ end
     @test colorbuffer(t.fig) isa AbstractMatrix
 end
 
-@testset "save_dashboard (M10a): controls stay by default, clean = true hides them and puts them back" begin
+@testset "save_dashboard: controls stay by default, clean = true hides them and puts them back" begin
     function with_controls()
         fig = Figure(size = (500, 300))
         ax = Axis(fig[1, 1]); lines!(ax, 1:10)
@@ -77,7 +77,7 @@ end
     @test all(block_visible, t.blocks)
 end
 
-@testset "add_inset_text! (M10f): translucent text boxes inside a plot, updated in place" begin
+@testset "add_inset_text!: translucent text boxes inside a plot, updated in place" begin
     fig = Figure(size = (500, 300)); ax = Axis(fig[1, 1]); lines!(ax, 1:10)
     t1 = Observable("Cursor: 2026-12-02"); t2 = Observable("Cell 154.875°W, 25.125°N")
     a = add_inset_text!(ax, t1; row = 1); b = add_inset_text!(ax, t2; row = 2)
@@ -103,7 +103,7 @@ end
     f = add_inset_text!(ax, Observable("x"); after = e); t3[] = ""                           # an empty box in between takes no room
     @test f.box[].origin[1] == e.box[].origin[1] && !e.background.visible[]
     t3[] = "Polygon area, 6 cells"
-    # F19: a text longer than the room the axis leaves is clipped with "…" (middle cut, `clip_path`), so the box ends inside the axis whatever the text
+    # A text longer than the room the axis leaves is clipped with "…" (middle cut, `clip_path`), so the box ends inside the axis whatever the text
     # or the axis width; a text that fits is drawn whole (`shown` is then `text` itself), and the box follows the axis when it grows
     w = ax.scene.viewport[].widths[1]; long = "Polygon area, 250000 cells, 20.125–144.875°E, 62.375°S–62.375°N, and a long tail of words"   # this figure is small: 443 px, a budget of 69 characters
     t4 = Observable(long); g = add_inset_text!(ax, t4; row = 3)
@@ -138,7 +138,7 @@ end
     o[] = Point2f[];                                      @test colorbuffer(fig) isa AbstractMatrix
 end
 
-@testset "add_scroll_text!: a window of lines with ▲ ▼ buttons and a hint (M10f)" begin
+@testset "add_scroll_text!: a window of lines with ▲ ▼ buttons and a hint" begin
     fig = Figure(size = (400, 300)); g = GridLayout(fig[1, 1])
     lines = Observable(string.("line ", 1:30))
     w = add_scroll_text!(g, lines; nlines = 19)
@@ -160,7 +160,7 @@ end
     @test_throws MethodError add_scroll_text!(g, ["not an observable"])
 end
 
-@testset "log_polygon_events!: close, undo and clear each log once (M10f step 5)" begin
+@testset "log_polygon_events!: close, undo and clear each log once" begin
     fig = Figure(size = (600, 400)); ax = Axis(fig[1, 1]); grid = GridLayout(fig[1, 2])
     tools = add_selection_tools!(fig, ax, grid; status = Observable(""), on_accept = (lon, lat) -> nothing)
     entries = Tuple[]; log = (sev, msg) -> push!(entries, (sev, msg))

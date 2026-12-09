@@ -1,7 +1,7 @@
 # Unit tests of oisst_adapter.jl with a fake Zarr module and fake files (no data, no downloads, no Makie):
 #   julia --startup-file=no --project=<env with Climatology> test/explorer/test_oisst_adapter.jl
 # The file branch is tested against the real SST_FILES.map_data only in test_explorer_native.jl; here it is replaced
-# by a stub so the strict zarr / file decisions (M10f: no silent fallback from one to the other) can be checked on their own.
+# by a stub so the strict zarr / file decisions (no silent fallback from one to the other) can be checked on their own.
 using Test, Dates
 using Climatology.OISSTExplorer.OISSTAdapter   # the package module (moved to src/OISSTExplorer/)
 
@@ -30,7 +30,7 @@ end
     r = map_field(a, 1, "anom_recompute", :zarr); @test r.field == fill(10.0f0 - 1.0f0, 4, 3)   # January: climatology 1
 end
 
-# coverage of the store and the start day (M10f)
+# coverage of the store and the start day
 @testset "zarr_coverage, newer_file_days, start_index" begin
     a = mk(FakeStore(:none))                                           # store: 01-31 .. 02-02; files: 01-31 .. 02-03
     @test zarr_coverage(a) == (Date(2020, 1, 31), Date(2020, 2, 2)); @test newer_file_days(a) == 1; @test start_index(a) == 3
@@ -67,7 +67,7 @@ end
     @test zarr_clamp(mk(FakeStore(:map)), 4, "sst", :zarr).index == 3
 end
 
-# Strict sources (M10f): Zarr means Zarr only, NetCDF means NetCDF only. A request the source cannot serve is refused (map_check) and map_field
+# Strict sources: Zarr means Zarr only, NetCDF means NetCDF only. A request the source cannot serve is refused (map_check) and map_field
 # throws for it; a real read error is an error too. The NetCDF branch calls `map_data`; the adapter takes it as a keyword, so a stub is passed in.
 @testset "strict sources: no silent fallback" begin
     calls = Tuple[]

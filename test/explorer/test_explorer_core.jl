@@ -70,7 +70,7 @@ end
     @test toggle_mode(:polygon, :point) === :point; @test toggle_mode(:polygon, :polygon) === :none
     @test click_action(:none) === :nothing                    # outside a mode a click does nothing
     @test click_action(:point) === :propose_point; @test click_action(:polygon) === :add_vertex
-    @test propose_point((205.3, 25.0))[1] ≈ -154.7 && propose_point((205.3, 25.0))[2] == 25.0   # display frame [-160, 200) (M5)
+    @test propose_point((205.3, 25.0))[1] ≈ -154.7 && propose_point((205.3, 25.0))[2] == 25.0   # display frame [-160, 200)
     @test propose_point((-155.0, 25.0))[1] ≈ -155.0           # already in the frame
     @test propose_point((365.0, 0.0))[1] ≈ 5.0                # wrapped into the frame
     @test propose_point((10.0, 95.0)) == (10.0, 89.0); @test propose_point((10.0, -95.0)) == (10.0, -89.0)
@@ -111,7 +111,7 @@ end
     @test polygon_check(NTuple{2,Float64}[], false) === :no_polygon; @test polygon_check(sq[1:2], false) === :too_few
     @test polygon_check(sq, false) === :open; @test polygon_check(sq, true) === :ok
     @test polygon_check([(350.0, 0.0), (370.0, 0.0), (360.0, 10.0)], true) === :outside_range    # the 0°/360° seam
-    @test polygon_check([(-10.0, 0.0), (10.0, 0.0), (0.0, 10.0)], true) === :ok                    # across 0°E is valid in the display frame (M5)
+    @test polygon_check([(-10.0, 0.0), (10.0, 0.0), (0.0, 10.0)], true) === :ok                    # across 0°E is valid in the display frame
     @test polygon_check([(-170.0, 0.0), (-150.0, 0.0), (-160.0, 10.0)], true) === :outside_range   # a vertex beyond the 160°W edge
     @test polygon_check([(0.0, 0.0), (10.0, 10.0), (10.0, 0.0), (0.0, 10.0)], true) === :self_intersecting
     # mask: dimensions, coordinates, edges. 1° grid with centres at .5
@@ -206,7 +206,7 @@ end
     @test export_slug("", "") == ""; @test export_slug(-30.0, 40.5) == "-30.0_40.5"                   # the sign of a coordinate stays
     @test export_slug("..", "x") == "x"; @test export_slug("a.", "b-") == "a_b"
     @test !occursin(r"[ /\\:]", export_slug("a b", "c/d", "e\\f", "g:h"))
-    # dashboard names (M10b): the default name is unchanged, the clean one has its own token, they never collide
+    # dashboard names: the default name is unchanged, the clean one has its own token, they never collide
     @test dashboard_name("anom_recompute", Date(2026, 12, 3), "native_205.125E_25.125N") == "oisst_dashboard_anom_recompute_2026-12-03_native_205.125E_25.125N.png"
     @test dashboard_name("anom_recompute", Date(2026, 12, 3), "native_205.125E_25.125N"; clean = true) == "oisst_dashboard_clean_anom_recompute_2026-12-03_native_205.125E_25.125N.png"
     for (v, d, s) in (("sst", Date(2026, 12, 3), ""), ("", "", ""), ("anom", Date(2011, 6, 30), "box_205E_25N"))
@@ -218,7 +218,7 @@ end
     @test dashboard_name("a/b", "..", "c d"; clean = true) == "oisst_dashboard_clean_a-b_c-d.png"                  # slug-safe
 end
 
-@testset "details text (M10c)" begin
+@testset "details text" begin
     t = details_text(; mode = "local", oisst_path_env = "/data/OISST", input_path = "/data/OISST", zarr_dir = "/data/zarr",
                      zarr_coverage = (Date(1982, 1, 1), Date(2026, 12, 4)), map_source = "Zarr store",
                      series_source = "native 0.25° cell", series_range = (Date(2020, 1, 1), Date(2021, 6, 30)), nday = 7,
@@ -251,17 +251,17 @@ end
     @test !occursin("\n\n", t) && !endswith(t, "\n")  # one fact per line
     # no store: one fixed line (the reason is in the startup Activity entry); every path clipped, the last export is a file name
     @test split(details_text(), "\n")[3] == "Native Zarr store: not available"
-    @test_throws MethodError details_text(; zarr_reason = "x")                     # the keyword is gone (M11)
+    @test_throws MethodError details_text(; zarr_reason = "x")                     # the keyword is gone
     lp = "/Users/someone/work/data/a/very/long/folder/name/OISST_PATH_FILES/oisst-avhrr-v02r01.20261204.nc"
     w = details_text(; mode = "local", oisst_path_env = lp, input_path = lp * "x", output_dir = lp, output_note = "refused: it is inside " * lp, last_export = lp, path_chars = 30)
     @test !occursin(lp, w) && !occursin("/very/long/folder", w) && occursin("Last export: oisst-avhrr-v02r01.20261204.nc", w)
     @test all(x -> length(x) <= 30, [rstrip(x, ')') for x in split(w, r"[ \n]") if occursin('/', x)])         # no path word is longer than 30 characters
 end
 
-@testset "text windows: clip_path, wrap_lines, window_lines (M10f)" begin
+@testset "text windows: clip_path, wrap_lines, window_lines" begin
     @test clip_path("~/data/oisst", 20) == "~/data/oisst"
-    p = "/Users/gaelforget/work/data/OISST/OISST_PATH/202612"
-    c = clip_path(p, 30); @test length(c) == 30 && count('…', c) == 1 && startswith(c, "/Users/g") && endswith(c, "OISST_PATH/202612")
+    p = joinpath(tempname(), "data", "OISST", "OISST_PATH", "202612")      # a pure string test: nothing is created on disk
+    c = clip_path(p, 30); @test length(c) == 30 && count('…', c) == 1 && startswith(c, first(p, 9)) && endswith(c, "OISST_PATH/202612")
     @test length(clip_path(p, 20)) == 20 && endswith(clip_path(p, 20), "PATH/202612")
     @test clip_path("abcdef", 3) == "…ef" && clip_path("abcdef", 2) == "…f" && clip_path("abcdef", 1) == "…" && clip_path("ab", 5) == "ab"
     @test clip_path("é" ^ 40, 10) == "ééé…" * "é" ^ 6 && length(clip_path("é" ^ 40, 10)) == 10         # characters, not bytes
@@ -440,7 +440,7 @@ end
 
 end
 
-@testset "activity log (M10d)" begin
+@testset "activity log" begin
     t0 = DateTime(2026, 12, 7, 10, 0, 0)
     log = ActivityEntry[]
     # newest first, severity and time kept
@@ -481,7 +481,7 @@ end
     @test length(activity_add(activity_add(d, :info, "other"), :warning, "read failed"; dedupe = true)) == 3
     @test length(activity_add(d, :warning, ""; dedupe = true)) == 1
 
-    # lines for the window (M10f): newest first, `HH:MM tag message`, continuation lines indented, at most 3 lines per entry, all entries reachable
+    # lines for the window: newest first, `HH:MM tag message`, continuation lines indented, at most 3 lines per entry, all entries reachable
     @test activity_lines(ActivityEntry[]) == ["No events yet."]
     @test activity_lines(log) == ["10:00 warn third", "10:00 refused second", "10:00 info first"]
     tb = activity_lines(big); @test length(tb) == 50 && occursin(r"^\d\d:\d\d info e57$", tb[1]) && occursin(r"info e8$", tb[end])   # all 50, the oldest is last
@@ -494,7 +494,7 @@ end
     @test length(worst) == 50 && length(activity_lines(worst)) == 150 && all(l -> length(l) <= 44, activity_lines(worst))   # 50 entries of 3 lines
 end
 
-@testset "activity log stays out of the data snapshot (M10d)" begin
+@testset "activity log stays out of the data snapshot" begin
     jld2 = Climatology.JLD2
     log = activity_add(activity_add(ActivityEntry[], :refusal, "SECRET-ACTIVITY-REFUSAL"), :info, "SECRET-ACTIVITY-EXPORT")
     tx = collect(2020.0:0.1:2020.4); lat = [0.0, 1.0]
@@ -521,7 +521,7 @@ end
     @test !occursin("SECRET-ACTIVITY", String(read(f)))      # the log's text is not in the file's bytes either
 end
 
-@testset "activity events: poly_log_event, lonlat_label, native_unavailable_text (M10f step 5)" begin
+@testset "activity events: poly_log_event, lonlat_label, native_unavailable_text" begin
     # only a change of the closed flag says something
     @test poly_log_event(false, true, 4) == "Polygon closed: 4 vertices" && poly_log_event(false, true, 3) == "Polygon closed: 3 vertices"
     @test poly_log_event(true, false, 3) == "Polygon reopened or cleared" && poly_log_event(true, false, 0) == "Polygon reopened or cleared"
@@ -546,6 +546,6 @@ end
     @test native_unavailable_text("local", "short reason") == "Native series unavailable: short reason"
 end
 
-@testset "missing_days_text: the count of missing days in the series sentence (F17)" begin
+@testset "missing_days_text: the count of missing days in the series sentence" begin
     @test missing_days_text(0) == "" && missing_days_text(1) == " (1 missing day)" && missing_days_text(2) == " (2 missing days)" && missing_days_text(365) == " (365 missing days)"
 end

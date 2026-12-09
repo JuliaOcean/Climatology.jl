@@ -1,4 +1,4 @@
-# Synthetic test of the display frame in explorer_core.jl (M5): no Makie, no network, no OISST data.
+# Synthetic test of the display frame in explorer_core.jl: no Makie, no network, no OISST data.
 # Run: julia --startup-file=no test/explorer/test_explorer_frame.jl
 using Test, Dates
 using Climatology.OISSTExplorer.ExplorerCore   # the package module (moved to src/OISSTExplorer/)
@@ -123,7 +123,7 @@ using Climatology.OISSTExplorer.ExplorerCore   # the package module (moved to sr
     end
 end
 
-@testset "quantity names and provenance (M6)" begin
+@testset "quantity names and provenance" begin
     names = (NAME_SST, NAME_ANOM_PROVIDED, NAME_ANOM_MONTHLY, NAME_ANOM_DAILY)
     @test names == ("Sea-surface temperature", "OISST anomaly (provided)", "Monthly-climatology anomaly", "Daily-climatology anomaly")
     @test length(unique(names)) == 4
@@ -156,7 +156,7 @@ end
     @test occursin("demo", provenance_text(; mode = "demo"))
 end
 
-@testset "refusal log decisions and the cursor readout (M10f)" begin
+@testset "refusal log decisions and the cursor readout" begin
     # refusals: logged once per reason; a served request ends the state
     @test refusal_transition(nothing, :not_on_axis) == (true, :not_on_axis)           # first refusal: log
     @test refusal_transition(:not_on_axis, :not_on_axis) == (false, :not_on_axis)     # the same reason again (the next date): no new entry
@@ -177,7 +177,7 @@ end
     @test cursor_readout(d1, nothing) == "Cursor: 2026-12-02  (no map yet)"
 end
 
-@testset "series title and insert (M10f)" begin
+@testset "series title and insert" begin
     # title: the quantity, whole, then the source
     @test series_title(:anom, :native) == "Daily-climatology anomaly (Zarr)" && series_title(:sst, :native) == "Sea-surface temperature (Zarr)"
     @test series_title(:both, :polygon) == "Daily-climatology anomaly and sea-surface temperature (Zarr)"
@@ -213,7 +213,7 @@ end
     @test box_centre(box) == (lon = 205.0, lat = 25.0) && box_centre(Tuple{Float64,Float64}[]) === nothing
 end
 
-@testset "output folder guard (M7)" begin
+@testset "output folder guard" begin
     mktempdir() do root
         root = realpath(root)
         data = joinpath(root, "data"); zarr = joinpath(root, "zarr"); stats = joinpath(root, "stats")

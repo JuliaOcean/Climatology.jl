@@ -60,7 +60,7 @@ end
     lon = collect(range(0.5, 9.5; length = 10)); lat = collect(range(0.5, 4.5; length = 5))
     ov = add_contour_overlays!(ax, lon, lat, ((:a, :black), (:b, :white)))
     @test length(ov) == 2; @test ov[1].kind === :a && ov[2].kind === :b
-    cs = filter(p -> p isa Makie.Contour, ax.scene.plots); @test length(cs) == 4          # per overlay: a halo, then the line (M6)
+    cs = filter(p -> p isa Makie.Contour, ax.scene.plots); @test length(cs) == 4          # per overlay: a halo, then the line
     @test all(o -> !o.visible[] && all(isnan, o.z[]) && size(o.z[]) == (10, 5), ov)    # hidden, all NaN at start
     @test Makie.to_color(cs[2].color[]) == Makie.to_color(:black); @test Makie.to_color(cs[4].color[]) == Makie.to_color(:white)
     @test Makie.to_color(cs[1].color[]) == Makie.to_color((:white, 0.55)); @test Makie.to_color(cs[3].color[]) == Makie.to_color((:black, 0.55))   # halo: opposite colour, translucent

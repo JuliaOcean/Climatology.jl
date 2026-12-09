@@ -1,4 +1,4 @@
-# One entry point for the OISST Explorer tests (app-local, M8). No network, no downloads, nothing is written outside temporary folders.
+# One entry point for the OISST Explorer tests (app-local). No network, no downloads, nothing is written outside temporary folders.
 #
 #   julia --startup-file=no --project=<env> test/explorer/run_tests.jl [tier ...]
 #

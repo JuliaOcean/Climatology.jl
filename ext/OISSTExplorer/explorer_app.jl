@@ -1,7 +1,6 @@
-# The interactive OISST Explorer figure as a function (M12-prep, "build_explorer"): all the Makie wiring (map, series, density, the seven control groups,
+# The interactive OISST Explorer figure as a function ("build_explorer"): all the Makie wiring (map, series, density, the seven control groups,
 # selection tools, exports), with no data access of its own. The data come in as arguments, so a test can pass fakes (see test_explorer_app.jl) and the
-# notebook passes the real ones. The body is the figure cell of OISST_explorer_wgl.jl as it was, line for line (only the names it used to read from other
-# notebook cells are now arguments). Part of the extension ClimatologyOISSTExplorerExt (loaded with Makie): this method extends the stub
+# notebook passes the real ones. Part of the extension ClimatologyOISSTExplorerExt (loaded with Makie): this method extends the stub
 # `Climatology.OISSTExplorer.build_explorer`, whose docstring describes the arguments.
 module ExplorerApp
 
@@ -13,7 +12,7 @@ using ..ExplorerMakie
 import Climatology.OISSTExplorer: build_explorer   # the stub: the function below adds its method, it does not make a new function
 
 function build_explorer(; days, adapter, native, source, input_path, output_request, protected_dirs, jld2, version = "", env = ENV)
-    oisst_days = days; oisst_adapter = adapter; oisst_source = source   # the names the body below uses (it is the old notebook cell)
+    oisst_days = days; oisst_adapter = adapter; oisst_source = source   # the names the body below uses
     explorer_core = ExplorerCore; explorer_makie = ExplorerMakie
     # Layout: a landscape 2x2 dashboard, 1200 x 776, about 60 / 40 in width and in height.
     #   top left: the map and its colorbar          top right: the seven control groups (Map, Series, Selection, Analysis / overlays, Export, Details, Activity)
@@ -40,7 +39,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     )
     map_shown = Observable{NamedTuple{(:date, :variable),Tuple{Union{Nothing,Date},String}}}((date = nothing, variable = ""))   # the day and field of the map on screen; set just before map_obs.z
     map_status = Observable("")
-    # Activity log (M10d): what happened, newest first, in memory only (never in a snapshot): exports, warnings, refusals, data and source
+    # Activity log: what happened, newest first, in memory only (never in a snapshot): exports, warnings, refusals, data and source
     # changes. `log_activity!` is the one way in; `notice!` also writes the status line. Nothing here is called for pointer, hover, slider or date moves.
     activity = Observable(explorer_core.ActivityEntry[])
     activity_lines_obs = lift(explorer_core.activity_lines, activity)   # the whole log as wrapped lines for the Activity window (up to 3 lines per entry)
@@ -53,7 +52,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
         log_activity!(severity, message; dedupe = dedupe)
     end
     log_activity!(:info, "Data source: " * (oisst_source.mode === :demo ? "temporary demo files (short_demo)" : "local OISST files, read only"))
-    # Zarr coverage (strict sources, M10f): the map comes from the selected source only. Days after the end of the Zarr store exist only as NetCDF files.
+    # Zarr coverage (strict sources): the map comes from the selected source only. Days after the end of the Zarr store exist only as NetCDF files.
     zarr_cov = oisst_adapter.mod.zarr_coverage(oisst_adapter.data)           # (first, last) date of the Zarr store, or nothing
     n_newer = oisst_adapter.mod.newer_file_days(oisst_adapter.data)
     n_newer > 0 && log_activity!(:info, "Zarr store covers $(zarr_cov[1]) to $(zarr_cov[2]); $(n_newer) newer days exist only as NetCDF files.")
@@ -151,7 +150,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     on(var_menu.selection) do s
         sel_variable[] = s isa Pair ? last(s) : s
     end
-    # Map source: Zarr (native store, same 0.25° values as the files) or the daily NetCDF files. The source is strict (M10f): Zarr means the Zarr
+    # Map source: Zarr (native store, same 0.25° values as the files) or the daily NetCDF files. The source is strict: Zarr means the Zarr
     # store only and NetCDF the files only, there is no silent fallback. Zarr holds the absolute SST only, so "anom_recompute" is SST minus the monthly
     # climatology file (the same arithmetic as SST_FILES.read_map); the provided "anom" field (OISST anomaly (provided)) is only in the NetCDF files,
     # and a day after the end of the Zarr store has no Zarr map. Under Zarr, a day after the end of the store moves the slider (and so the cursor) to the last
@@ -162,13 +161,13 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     map_source = Observable{Symbol}(first(map_sources))
     refusal = Ref{Union{Nothing,Symbol}}(nothing)   # the reason of the refusal in force (explorer_core.refusal_transition): one Activity entry per reason, not one per date
     refusal_msg = Ref("")
-    clamp_text = Ref("")                            # the status message of the last clamp: it goes away with the next map that loads (F13), like a refusal message
-    read_error_msg = Ref("")                        # the status message of the last failed map read: it goes away with the next map that loads (F18)
+    clamp_text = Ref("")                            # the status message of the last clamp: it goes away with the next map that loads, like a refusal message
+    read_error_msg = Ref("")                        # the status message of the last failed map read: it goes away with the next map that loads
     clamping = Ref(false)                          # true while load_day! moves the slider to the last Zarr day (the move calls load_day! again, which must not clamp again)
     map_loaded = Observable{Any}(nothing)           # (day index, source) of the map on screen, set only after that map loaded: the contours follow it, so map and contours show the same day
     function load_day!(i, variable, source)
         if clamping[] && map_shown[] == (date = oisst_days.dates[i], variable = variable) && map_used[] === source
-            refusal[] = explorer_core.refusal_transition(refusal[], nothing)[2]   # the map asked for is already on screen (a clamp back to the last Zarr day): no second read (F9)
+            refusal[] = explorer_core.refusal_transition(refusal[], nothing)[2]   # the map asked for is already on screen (a clamp back to the last Zarr day): no second read
             return nothing
         end
         cl = clamping[] ? nothing : oisst_adapter.mod.zarr_clamp(oisst_adapter.data, i, variable, source)
@@ -203,7 +202,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
             map_shown[] = (date = oisst_days.dates[i], variable = variable)
             map_obs.z[] = r.field   # last: data arrives with its range
             refusal[] = explorer_core.refusal_transition(refusal[], nothing)[2]   # a loaded map ends the refusal state
-            (map_status[] == refusal_msg[] || map_status[] == clamp_text[] || map_status[] == read_error_msg[]) && (map_status[] = "")   # a refusal, clamp or read-error message goes away with the map that replaces it (F18)
+            (map_status[] == refusal_msg[] || map_status[] == clamp_text[] || map_status[] == read_error_msg[]) && (map_status[] = "")   # a refusal, clamp or read-error message goes away with the map that replaces it
             loaded = true
         catch e   # a real read error (the only warning left): the map on screen stays, and so do the contours
             read_error_msg[] = "Could not read $(oisst_days.dates[i]) ($(variable)) from $(source === :zarr ? "the Zarr store" : "the NetCDF files"): " * first(sprint(showerror, e), 150)
@@ -380,7 +379,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
             notice!(:warning, r.message)
             return nothing
         end
-        # F14: a new range can lift the cause of a refusal (a day the Zarr store lacks) while the slider value stays put, so `day_commit` does not fire:
+        # A new range can lift the cause of a refusal (a day the Zarr store lacks) while the slider value stays put, so `day_commit` does not fire:
         # ask for the day on the slider again, so that slider, cursor and map agree (a clamp into the store, or the same refusal, written once)
         refusal[] === nothing || load_day!(day_commit[], sel_variable[], map_source[])
         return nothing
@@ -547,7 +546,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
                    "$(explorer_core.NAME_ANOM_DAILY) and $(lowercase(explorer_core.NAME_SST))"
             miss = isempty(r.sst) ? 0 : count(isnan, r.sst[mask])
             fallback = mode !== :sst && !have_an ? "Anomaly could not be computed here, so SST is shown." : ""
-            # Short (M10f): quantity, place, running mean, missing days. The marine-extremes definition is in docs/src/OISST_explorer.md; the source and the date range are their own Details lines.
+            # Short: quantity, place, running mean, missing days. The marine-extremes definition is in docs/src/OISST_explorer.md; the source and the date range are their own Details lines.
             series_desc[] = kind * (isempty(series_where[]) ? "" : ", " * series_where[]) * smooth * explorer_core.missing_days_text(miss) * "." *
                 (isempty(fallback) ? "" : " " * fallback)
             isempty(fallback) ? (map_status[] = "") : notice!(:warning, fallback; dedupe = true)   # a series refresh replaces an older message, as before
@@ -801,7 +800,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
             raw_series[] = r.series
         else
             series_insert_obs[] = ""
-            series_where[] = ""; series_desc[] = ""   # no series: Details must not keep the sentence of the previous one (F3)
+            series_where[] = ""; series_desc[] = ""   # no series: Details must not keep the sentence of the previous one
             raw_series[] = r.series
             series_title[] = r.title; notice!(:warning, r.message)
         end
@@ -946,7 +945,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     end
     export_data_name() = explorer_core.snapshot_name(series_tag[], map_shown[].variable, map_shown[].date === nothing ? "" : map_shown[].date)
     export_dashboard_name(; clean = false) = explorer_core.dashboard_name(map_shown[].variable, map_shown[].date === nothing ? "" : map_shown[].date, series_tag[]; clean = clean)
-    # Export (M7). `run_export(kind, dir)` -> (ok, message, file) never throws. Order: check the folder (nothing created), compute the
+    # Export. `run_export(kind, dir)` -> (ok, message, file) never throws. Order: check the folder (nothing created), compute the
     # file name and, for data, the snapshot (a missing map or series stops here), then `prepare_output` (re-checks the folder and
     # the file name, and only then creates the folder), then write. Nothing is hidden or resized for the dashboard, map and series PNGs
     # (the dashboard keeps its controls); only the clean dashboard hides them while it renders and puts them back. PNGs are rendered once, from the live figure.
@@ -963,8 +962,8 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
             r.ok || return fail("Not saved: " * r.message; refused = true)
             kind === :map && explorer_makie.save_cropped(r.file, fig, (ax_map, cbar))
             kind === :series && explorer_makie.save_cropped(r.file, fig, (ax_ts, ax_sst))
-            kind === :dashboard && explorer_makie.save_dashboard(r.file, fig)   # as displayed, controls included (M10a)
-            kind === :dashboard_clean && save_clean(r.file)                      # controls hidden while it renders, then restored (M10b)
+            kind === :dashboard && explorer_makie.save_dashboard(r.file, fig)   # as displayed, controls included
+            kind === :dashboard_clean && save_clean(r.file)                      # controls hidden while it renders, then restored
             kind === :data && explorer_core.write_snapshot(r.file, snap, jld2)
             return (ok = true, message = "Saved " * basename(r.file), file = r.file, refused = false)
         catch e
