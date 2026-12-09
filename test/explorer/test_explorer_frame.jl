@@ -1,0 +1,318 @@
+# Synthetic test of the display frame in explorer_core.jl (M5): no Makie, no network, no OISST data.
+# Run: julia --startup-file=no test/explorer/test_explorer_frame.jl
+using Test, Dates
+using Climatology.OISSTExplorer.ExplorerCore   # the package module (moved to src/OISSTExplorer/)
+
+@testset "display frame" begin
+    @testset "constants" begin
+        @test FRAME_CENTRE == 20.0 && FRAME_WEST == -160.0 && FRAME_EAST == 200.0
+    end
+
+    @testset "data <-> display longitude" begin
+        @test data_to_display(205) == -155
+        @test data_to_display(200) == -160            # the seam belongs to the west edge: [-160, 200)
+        @test data_to_display(199.875) == 199.875
+        @test data_to_display(0.125) == 0.125 && data_to_display(359.875) == -0.125
+        @test data_to_display(-160) == -160 && data_to_display(360) == 0 && data_to_display(-540) == 180
+        @test display_to_data(-155) == 205 && display_to_data(-160) == 200 && display_to_data(0) == 0 && display_to_data(200) == 200
+        for lon in 0.125:0.25:359.875                    # every OISST column: round trip, and inside the display interval
+            x = data_to_display(lon)
+            @test FRAME_WEST <= x < FRAME_EAST
+            @test display_to_data(x) ≈ lon
+        end
+        for x in -160:5:199                              # the other way round
+            @test data_to_display(display_to_data(x)) ≈ x
+        end
+        @test wrap180(205) == -155 && wrap180(-180) == 180 && wrap180(180) == 180 && wrap180(0) == 0 && wrap180(540) == 180
+    end
+
+    @testset "column order of the plotted grid" begin
+        lon = collect(range(0.125, 359.875; length = 1440))
+        perm, ld = display_order(lon)
+        @test issorted(ld) && length(ld) == 1440 && ld[1] ≈ -159.875 && ld[end] ≈ 199.875
+        @test perm[1] == 801 && perm[640] == 1440 && perm[641] == 1 && perm[end] == 800     # 200.125 ... 359.875, then 0.125 ... 199.875
+        @test all(i -> data_to_display(lon[perm[i]]) ≈ ld[i], 1:1440)
+        A = reshape(1.0:(1440 * 6), 1440, 6)
+        @test from_display_order(to_display_order(A, perm), perm) == A
+        @test to_display_order(A, perm)[1, :] == A[801, :]
+        @test size(to_display_order(rand(1440, 720), perm)) == (1440, 720)
+        # a value at 205 E shows at -155
+        z = zeros(1440, 2); z[findfirst(≈(205.125), lon), 1] = 1
+        zd = to_display_order(z, perm); @test ld[findfirst(==(1.0), zd[:, 1])] ≈ -154.875
+        # an unsorted data grid is handled too
+        perm2, ld2 = display_order([300.0, 10.0, 100.0]); @test ld2 == [-60.0, 10.0, 100.0] && perm2 == [1, 2, 3]
+    end
+
+    @testset "paths in the display frame" begin
+        box = [(199.0, 0.0), (201.0, 0.0), (201.0, 1.0), (199.0, 1.0), (199.0, 0.0)]     # touches the seam: one piece
+        @test display_path(box) == [(199.0, 0.0), (201.0, 0.0), (201.0, 1.0), (199.0, 1.0), (199.0, 0.0)]
+        far = [(355.0, 0.0), (365.0, 0.0), (365.0, 10.0), (355.0, 10.0), (355.0, 0.0)]   # across 0 E
+        @test display_path(far) == [(-5.0, 0.0), (5.0, 0.0), (5.0, 10.0), (-5.0, 10.0), (-5.0, 0.0)]
+        @test display_path([(205.0, 25.0)]) == [(-155.0, 25.0)]
+        @test isempty(display_path(Tuple{Float64,Float64}[]))
+    end
+
+    @testset "labels wrap to -180...180" begin
+        @test lon_label(0) == "0°" && lon_label(20) == "20°E" && lon_label(45) == "45°E" && lon_label(180) == "180°"
+        @test lon_label(205) == "155°W" && lon_label(-155) == "155°W" && lon_label(-180) == "180°" && lon_label(199.9) == "160.1°W"
+        @test lon_label(-45) == "45°W" && lon_label(340) == "20°W" && lon_label(12.5) == "12.5°E"
+        @test lat_label(0) == "0°" && lat_label(25) == "25°N" && lat_label(-40) == "40°S" && lat_label(12.5) == "12.5°N"
+    end
+
+    @testset "ticks" begin
+        v, l = lon_ticks(FRAME_WEST, FRAME_EAST)                  # the whole map: 45 degrees, aligned on multiples of 45
+        @test v == [-135.0, -90, -45, 0, 45, 90, 135, 180] && all(x -> x % 45 == 0, v)
+        @test l == ["135°W", "90°W", "45°W", "0°", "45°E", "90°E", "135°E", "180°"]
+        @test length(v) == length(l)
+        @test maximum(diff(v)) <= 60                                # the decision: 45 preferred, 60 acceptable
+        v, _ = lat_ticks(-90, 90); @test v == collect(-90.0:10:90) && maximum(diff(v)) <= 20
+        v, l = lat_ticks(-89, 89); @test v == collect(-80.0:10:80) && l[1] == "80°S" && l[end] == "80°N"
+        for (a, b) in ((-160, 200), (-60, 60), (-20, 60), (0, 20), (150, 200), (-10, 10))   # zoomed views: always a few, evenly spaced ticks
+            v, l = lon_ticks(a, b)
+            @test 2 <= length(v) <= 10 && length(v) == length(l) && all(a - 1e-9 .<= v .<= b + 1e-9)
+            @test allequal(round.(diff(v); digits = 9))
+        end
+        v, l = lon_ticks(-20, 60); @test v == collect(-20.0:10:60) && l[1] == "20°W" && l[3] == "0°"
+        v, _ = lon_ticks(190, 200); @test all(x -> x % 1 == 0, v)
+        v, _ = lat_ticks(0, 90); @test maximum(diff(v)) <= 20
+        @test isempty(first(lon_ticks(10.1, 10.2))) || all(10.1 .<= first(lon_ticks(10.1, 10.2)) .<= 10.2)
+    end
+
+    @testset "clicks and the polygon check" begin
+        @test propose_point((205.0, 25.0)) == (-155.0, 25.0)        # a click is already in display longitude
+        @test propose_point((-155.0, 25.0)) == (-155.0, 25.0)
+        @test propose_point((200.0, 0.0)) == (-160.0, 0.0)          # the edge wraps to the other edge
+        @test propose_point((10.0, 95.0)) == (10.0, 89.0) && propose_point((10.0, -95.0)) == (10.0, -89.0)
+        @test display_to_data(propose_point((-155.0, 25.0))[1]) == 205
+
+        across0 = [(-10.0, 0.0), (10.0, 0.0), (10.0, 10.0), (-10.0, 10.0)]            # across Greenwich: valid now
+        @test polygon_check(across0, true) === :ok
+        @test polygon_check([(100.0, 0.0), (190.0, 0.0), (190.0, 10.0)], true) === :ok
+        @test polygon_check([(-170.0, 0.0), (10.0, 0.0), (10.0, 10.0)], true) === :outside_range   # beyond the 160 W edge
+        @test polygon_check([(100.0, 0.0), (210.0, 0.0), (210.0, 10.0)], true) === :outside_range
+        @test polygon_check([(-160.0, 0.0), (200.0, 0.0), (200.0, 10.0)], true) === :ok            # exactly on the edges
+        @test occursin("160°W", polygon_reason(:outside_range))
+        @test occursin("160°W", polygon_stat_text((status = :outside_range, mean = NaN, n_valid = 0, n_inside = 0), "d", "f", "degC"))
+        @test occursin("160°W", poly_text(PolyState{Tuple{Float64,Float64}}()))
+    end
+
+    @testset "mask and mean on the display grid" begin
+        lon = collect(range(0.125, 359.875; length = 1440)); lat = collect(range(-89.875, 89.875; length = 720))
+        perm, ld = display_order(lon)
+        field = [Float64(mod(l, 360)) for l in lon, _ in lat]              # the field value is the data longitude
+        fd = to_display_order(field, perm)
+        square = [(-10.0, 0.0), (10.0, 0.0), (10.0, 10.0), (-10.0, 10.0)]  # across 0 E, 20 x 10 degrees
+        m = polygon_mask(ld, lat, square)
+        @test count(m) == 80 * 40 && mask_spans(m, ld)                     # one block in display order, two blocks in data order
+        mdata = from_display_order(m, perm)
+        @test count(mdata) == count(m) && any(mdata[1:100, :]) && any(mdata[1340:end, :]) && !any(mdata[101:1339, :])
+        st = polygon_stat(square, true, ld, lat, fd; mask = m)
+        @test st.status === :ok && st.n_inside == 3200 && st.n_valid == 3200
+        east = [(30.0, 0.0), (50.0, 0.0), (50.0, 10.0), (30.0, 10.0)]
+        me = polygon_mask(ld, lat, east); @test !mask_spans(me, ld) && count(me) == 3200
+        @test polygon_stat(east, true, ld, lat, fd).mean ≈ 40.0 atol = 0.2     # the mean of the data longitude, a different value for each place
+        pac = [(-155.0, 20.0), (-150.0, 20.0), (-150.0, 30.0)]                  # in the Pacific, data longitude 205...210
+        mp = polygon_mask(ld, lat, pac); @test any(from_display_order(mp, perm)[820:841, :]) && !mask_spans(mp, ld)
+        @test 205 <= polygon_stat(pac, true, ld, lat, fd; mask = mp).mean <= 210
+        @test !mask_spans(falses(1440, 720), ld)
+    end
+
+    @testset "contour label" begin
+        @test contour_xlabel(()) == "longitude"
+        @test occursin("contours: anomaly 1.0 °C (black)", contour_xlabel((("anomaly", 1.0, :black, ""),)))
+    end
+end
+
+@testset "quantity names and provenance (M6)" begin
+    names = (NAME_SST, NAME_ANOM_PROVIDED, NAME_ANOM_MONTHLY, NAME_ANOM_DAILY)
+    @test names == ("Sea-surface temperature", "OISST anomaly (provided)", "Monthly-climatology anomaly", "Daily-climatology anomaly")
+    @test length(unique(names)) == 4
+    @test quantity_name("sst") == NAME_SST && quantity_name("anom") == NAME_ANOM_PROVIDED && quantity_name("anom_recompute") == NAME_ANOM_MONTHLY
+    @test_throws ArgumentError quantity_name("nope")
+    @test_throws ArgumentError quantity_definition("nope")
+    # every definition differs, and none is empty
+    defs = [quantity_definition(v) for v in ("sst", "anom", "anom_recompute", "series_anomaly")]
+    @test length(unique(defs)) == 4 && all(!isempty, defs)
+    @test occursin("monthly", quantity_definition("anom_recompute")) && occursin("calendar-day", quantity_definition("series_anomaly"))
+    @test map_title("anom_recompute", "2026-12-04") == "Monthly-climatology anomaly, 2026-12-04"
+    @test series_quantity(:anom) == NAME_ANOM_DAILY && series_quantity(:sst) == NAME_SST
+    @test series_quantity(:both) == "Daily-climatology anomaly and sea-surface temperature"
+    @test_throws ArgumentError series_quantity(:other)
+    # no label may call two different quantities "SST anomaly"
+    @test !any(occursin(r"\bSST anomaly", n) for n in names)     # word boundary: "OISST anomaly (provided)" is a different name
+    @test occursin(r"\bSST anomaly", "SST anomaly (recomputed)")  # the check does catch the old wording
+    @test density_title() == "Density" && density_title("x") == "Density: x"
+
+    p = provenance_text(; mode = "local", map_variable = "anom", map_source = "NetCDF files", series = "native 0.25° cell",
+                        series_shown = :both, version = "Climatology.jl v1")
+    @test occursin("local OISST files (read only)", p) && occursin("Map: OISST anomaly (provided) =", p)
+    @test occursin("Series: Daily-climatology anomaly = SST minus the 1992–2011 calendar-day mean", p) && occursin(", and sea-surface temperature", p)
+    @test !occursin("anomaly, Daily-climatology", p) && occursin("Reference period 1992–2011", p)
+    @test occursin("20°E", p) && occursin("160°W", p) && endswith(p, "Climatology.jl v1")
+    # an SST series needs no anomaly definition; no series, no series text; nothing known, only the frame
+    @test !occursin("calendar-day", provenance_text(; map_variable = "sst", series_shown = :sst))
+    @test !occursin("Series:", provenance_text(; map_variable = "sst"))
+    @test provenance_text(; reference = "") == "Map centred on 20°E, edge at 160°W"
+    @test occursin("demo", provenance_text(; mode = "demo"))
+end
+
+@testset "refusal log decisions and the cursor readout (M10f)" begin
+    # refusals: logged once per reason; a served request ends the state
+    @test refusal_transition(nothing, :not_on_axis) == (true, :not_on_axis)           # first refusal: log
+    @test refusal_transition(:not_on_axis, :not_on_axis) == (false, :not_on_axis)     # the same reason again (the next date): no new entry
+    @test refusal_transition(:not_on_axis, :anom_not_in_zarr) == (true, :anom_not_in_zarr)   # another reason: log it
+    @test refusal_transition(:anom_not_in_zarr, nothing) == (false, nothing)          # a map loaded: nothing to log, state reset
+    @test refusal_transition(nothing, nothing) == (false, nothing)
+    # a whole sequence: slide past the end three days, load a map, slide past again
+    st = Ref{Union{Nothing,Symbol}}(nothing); logged = Bool[]
+    for r in (:not_on_axis, :not_on_axis, :not_on_axis, nothing, :not_on_axis)
+        l, st[] = refusal_transition(st[], r); push!(logged, l)
+    end
+    @test logged == [true, false, false, false, true]
+    # cursor box: the map day is named whenever it differs, not only during a drag
+    d1, d2 = Date(2026, 12, 2), Date(2026, 12, 6)
+    @test cursor_readout(d1, d1) == "Cursor: 2026-12-02"
+    @test cursor_readout(d2, d1) == "Cursor: 2026-12-06  (map shows 2026-12-02)"       # past the Zarr end after a refusal (the handle is committed, the map is not)
+    @test cursor_readout(d1, d2) == "Cursor: 2026-12-02  (map shows 2026-12-06)"
+    @test cursor_readout(d1, nothing) == "Cursor: 2026-12-02  (no map yet)"
+end
+
+@testset "series title and insert (M10f)" begin
+    # title: the quantity, whole, then the source
+    @test series_title(:anom, :native) == "Daily-climatology anomaly (Zarr)" && series_title(:sst, :native) == "Sea-surface temperature (Zarr)"
+    @test series_title(:both, :polygon) == "Daily-climatology anomaly and sea-surface temperature (Zarr)"
+    @test series_title(:anom, :box) == "Daily-climatology anomaly (box table)" && series_title(:sst, :box) == "Sea-surface temperature (box table)"
+    @test series_title(:both, :box) == "Daily-climatology anomaly and sea-surface temperature (box table)"
+    @test series_title(:anom, :none) == NAME_ANOM_DAILY && series_title(:sst, :none) == NAME_SST
+    for sh in (:anom, :sst, :both), k in (:native, :polygon, :box, :none)
+        @test startswith(series_title(sh, k), series_quantity(sh))                      # the fixed names are never shortened
+    end
+    @test series_title(:anom, :native) == series_title(:anom, :polygon)                  # native cell and polygon are both Zarr
+    @test_throws ArgumentError series_title(:anom, :nope); @test_throws ArgumentError series_title(:other, :native)
+
+    # insert: wrapped longitude, three decimals
+    @test series_insert(:native, (lon = 205.125, lat = 25.125)) == "Cell 154.875°W, 25.125°N"
+    @test series_insert(:native, (lon = 10.125, lat = -19.875)) == "Cell 10.125°E, 19.875°S"
+    @test series_insert(:native, (lon = 0.125, lat = 0.125)) == "Cell 0.125°E, 0.125°N"
+    @test series_insert(:box, (lon = 205.0, lat = 25.0)) == "10×10° box near selected point, centre 155°W, 25°N"
+    @test series_insert(:box, (lon = 5.0, lat = -35.0)) == "10×10° box near selected point, centre 5°E, 35°S"
+    @test series_insert(:polygon, (cells = 6, lon = (200.125, 201.125), lat = (20.125, 21.125))) == "Polygon area, 6 cells, 159.875–158.875°W, 20.125–21.125°N"
+    @test series_insert(:polygon, (cells = 1, lon = (10.125, 10.125), lat = (-1.125, -1.125))) == "Polygon area, 1 cell, 10.125°E, 1.125°S"
+    @test series_insert(:polygon, (cells = 40, lon = (170.125, 190.125), lat = (-1.125, 2.125))) == "Polygon area, 40 cells, 170.125°E–169.875°W, 1.125°S–2.125°N"
+    @test series_insert(:none, nothing) == ""
+    @test_throws ArgumentError series_insert(:nope, (lon = 1.0, lat = 1.0))
+    # the insert is one short line, whatever the place
+    for s in (series_insert(:native, (lon = 359.875, lat = -89.875)), series_insert(:polygon, (cells = 123456, lon = (100.125, 259.875), lat = (-89.875, 89.875))))
+        @test !occursin('\n', s) && length(s) < 75
+    end
+    # label digits: the ticks keep two, the insert uses three
+    @test lon_label(205.125; digits = 3) == "154.875°W" && lat_label(25.125; digits = 3) == "25.125°N" && lon_label(205) == "155°W" && lat_label(-40) == "40°S"
+    @test lon_label(10.0; digits = 3) == "10°E" && lat_label(0.0; digits = 3) == "0°"
+    # the centre of a 10° box outline (the adapter's `xy` is the requested point, not the centre)
+    box = [(200.0, 20.0), (210.0, 20.0), (210.0, 30.0), (200.0, 30.0), (200.0, 20.0)]
+    @test box_centre(box) == (lon = 205.0, lat = 25.0) && box_centre(Tuple{Float64,Float64}[]) === nothing
+end
+
+@testset "output folder guard (M7)" begin
+    mktempdir() do root
+        root = realpath(root)
+        data = joinpath(root, "data"); zarr = joinpath(root, "zarr"); stats = joinpath(root, "stats")
+        foreach(mkpath, (joinpath(data, "202601"), zarr, stats))
+        prot = (data, zarr, stats)
+        listing() = sort(String[relpath(joinpath(d, f), root) for (d, ds, fs) in walkdir(root) for f in vcat(ds, fs)])
+        before = listing()
+        ok(d) = validate_output_dir(d; protected = prot)
+
+        @testset "refused" begin
+            for d in (data, joinpath(data, "202601"), joinpath(data, "new", "deeper"), zarr, stats, root, dirname(root),
+                      joinpath(data, "..", "data"), joinpath(root, "x", "..", "data", "sub"))
+                r = ok(d)
+                @test !r.ok && r.dir == "" && !isempty(r.message)
+            end
+            @test occursin("data folder", ok(data).message) && occursin("contains", ok(root).message)
+            @test !ok("").ok && !ok("   ").ok && !ok(nothing).ok
+        end
+
+        @testset "symbolic links" begin
+            link = joinpath(root, "link_to_data"); symlink(data, link)
+            @test !ok(link).ok && !ok(joinpath(link, "202601")).ok && !ok(joinpath(link, "not", "yet")).ok
+            up = joinpath(root, "link_to_root"); symlink(root, up)
+            @test !ok(up).ok                                          # a link to a folder that contains the data
+            rel = joinpath(root, "rel_link"); symlink("data", rel)    # relative target
+            @test !ok(rel).ok && !ok(joinpath(rel, "x")).ok
+            chain = joinpath(root, "chain"); symlink(link, chain)     # link to a link
+            @test !ok(chain).ok
+            back = joinpath(root, "out_ok"); mkpath(back); symlink(joinpath(root, "out_ok"), joinpath(root, "out_link"))
+            @test ok(joinpath(root, "out_link")).ok && ok(joinpath(root, "out_link")).dir == back
+            dang = joinpath(root, "dangling"); symlink(joinpath(root, "missing_target", "x"), dang)
+            @test ok(dang).ok && ok(dang).dir == joinpath(root, "missing_target", "x")
+            # a link whose target is inside a data folder, reached through `..` after the link
+            @test !ok(joinpath(link, "..", "data")).ok
+            # a protected folder given as a link
+            @test !validate_output_dir(joinpath(data, "x"); protected = (link,)).ok
+            loop = joinpath(root, "loop"); symlink(loop, loop)
+            @test !ok(loop).ok                                         # reported, no exception
+        end
+
+        @testset "accepted" begin
+            for d in (joinpath(root, "out"), joinpath(root, "out", "a", "b"), joinpath(root, "data2"), joinpath(root, "zarr_out"),
+                      joinpath(root, "x", "..", "out"))
+                r = ok(d)
+                @test r.ok && r.message == "" && r.dir == normpath(d)
+            end
+            @test ok(joinpath(root, "data2")).ok              # a sibling with the same prefix is not inside
+            cd(root) do
+                r = validate_output_dir("rel_out"; protected = prot)
+                @test r.ok && r.dir == joinpath(root, "rel_out")     # relative path resolved against the working directory
+                @test !validate_output_dir("data"; protected = prot).ok
+            end
+            @test validate_output_dir(joinpath(root, "out"); protected = (nothing, "", joinpath(root, "nowhere"))).ok
+            r = validate_output_dir("~/__oisst_m7_test_dir__"; protected = ())
+            @test r.ok && startswith(r.dir, homedir()) && !ispath(r.dir)
+        end
+
+        @testset "a file in the way" begin
+            f = joinpath(root, "afile"); write(f, "x")
+            @test !ok(f).ok && !ok(joinpath(f, "sub")).ok && occursin("file", ok(joinpath(f, "sub")).message)
+        end
+
+        # validation alone created none of the folders it was asked about
+        @test !any(ispath(joinpath(root, n)) for n in ("out", "data2", "zarr_out", "x", "rel_out", "missing_target"))
+        @test !ispath(joinpath(data, "new")) && !ispath(joinpath(data, "202601", "..", "new"))
+
+        @testset "nothing is created before validation succeeds" begin
+            snap = listing()
+            for d in (joinpath(data, "new"), joinpath(root, "link_to_data", "new"), "")
+                r = prepare_output(d, "x.png"; protected = prot)
+                @test !r.ok && r.file == "" && r.dir == ""
+            end
+            @test listing() == snap
+            # a bad name leaves no folder behind either
+            for n in ("", ".", "..", "a/b", "..\\x", "a\0b")
+                r = prepare_output(joinpath(root, "newdir"), n; protected = prot)
+                @test !r.ok
+            end
+            @test !ispath(joinpath(root, "newdir")) && listing() == snap
+            # success creates exactly the folder, not the file
+            r = prepare_output(joinpath(root, "newdir", "sub"), "a.png"; protected = prot)
+            @test r.ok && isdir(r.dir) && r.file == joinpath(r.dir, "a.png") && !ispath(r.file)
+            # existing target kinds
+            write(joinpath(r.dir, "plain.png"), "x")
+            @test prepare_output(r.dir, "plain.png"; protected = prot).ok       # a plain file may be replaced
+            mkpath(joinpath(r.dir, "isdir.png")); @test !prepare_output(r.dir, "isdir.png"; protected = prot).ok
+            symlink(joinpath(data, "202601"), joinpath(r.dir, "lnk.png")); @test !prepare_output(r.dir, "lnk.png"; protected = prot).ok
+            hard = joinpath(r.dir, "hard.png"); hardsrc = joinpath(data, "src.nc"); write(hardsrc, "x")
+            try; hardlink = joinpath(r.dir, "hard.png"); Base.Filesystem.hardlink(hardsrc, hardlink); @test !prepare_output(r.dir, "hard.png"; protected = prot).ok; catch; end
+        end
+    end
+
+    @testset "default and environment variable" begin
+        r = resolve_output_dir(; env = Dict{String,String}(), home = "/h")
+        @test r == (joinpath("/h", "OISST_explorer_output"), "default")
+        @test resolve_output_dir(; env = Dict(OUTPUT_ENV => ""), home = "/h")[2] == "default"
+        @test resolve_output_dir(; env = Dict(OUTPUT_ENV => "  "), home = "/h")[2] == "default"
+        @test resolve_output_dir(; env = Dict(OUTPUT_ENV => "/tmp/x"), home = "/h") == ("/tmp/x", "ENV OISST_EXPLORER_OUTPUT")
+        @test OUTPUT_ENV == "OISST_EXPLORER_OUTPUT" && OUTPUT_DIRNAME == "OISST_explorer_output"
+        @test tilde_path(homedir()) == "~" && tilde_path(joinpath(homedir(), "a")) == "~/a" && tilde_path("/zzz") == "/zzz"
+    end
+end

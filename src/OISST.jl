@@ -1019,6 +1019,13 @@ Internally:
    calendar day) — returned as `low`/`high`, used to flag extreme
    warm/cool periods (e.g. the Makie extension's `MHW` plot).
 
+The calendar has 366 entries (1 Jan = 1, 29 Feb = 60, 31 Dec = 366). As in
+NOAA Coral Reef Watch and `heatwaveR`, 29 Feb is not estimated from its few
+baseline samples: its climatological mean and its `low`/`high` thresholds are
+the averages of the 28 Feb and 1 Mar values, and 29 Feb observations are
+excluded from every ±2-day threshold window. 31 Dec is not interpolated, and
+the windows wrap around the year end (366 → 1).
+
 Returns `(sst, clim, anom, title, year, month, day, low, high)`. `title`
 defaults to `"SST time series"` unless overridden.
 """
@@ -1049,14 +1056,28 @@ function gdf_clim(list)
 	groupby(list[sel,:],[:month,:day])
 end
 
-@inline clim(sst,list) = [mean(sst[a.t[:]]) for a in gdf_clim(list)]
+# Feb 29 handling (as in NOAA Coral Reef Watch / heatwaveR): the 366-entry calendar keeps a
+# Feb 29 slot (`FEB29`), but its value is interpolated from 28 Feb and 1 Mar rather than
+# estimated from the few leap-day samples in the baseline period.
+const FEB28, FEB29, MAR01 = 59, 60, 61
+
+@inline function clim(sst,list)
+    c=[mean(sst[a.t[:]]) for a in gdf_clim(list)]
+    c[FEB29]=(c[FEB28]+c[MAR01])/2
+    c
+end
+
+# Index (1:366) of a calendar date in the climatology `clim`, which has one entry per
+# (month,day) in leap-year order (1 Jan = 1, 29 Feb = 60, 1 Mar = 61, 31 Dec = 366).
+# Using a leap reference year gives every calendar date its own entry in all years.
+@inline climindex(m,d) = 1+(Date(2000,m,d)-Date(2000,1,1)).value
 
 @inline function anom(sst,list)
     c=clim(sst,list)
     a=0*sst
     for t in 1:length(list.t)
         (y,m,d)=(list.year[t],list.month[t],list.day[t])
-        tt=min(1+(Date(y,m,d)-Date(y,1,1)).value,365)
+        tt=climindex(m,d)
         a[t]=sst[t]-c[tt]
     end
     a.+median(c)
@@ -1067,7 +1088,7 @@ end
     a=0*sst
     for t in 1:length(list.t)
         (y,m,d)=(list.year[t],list.month[t],list.day[t])
-        tt=min(1+(Date(y,m,d)-Date(y,1,1)).value,365)
+        tt=climindex(m,d)
         a[t]=c[tt]
     end
     a
@@ -1075,9 +1096,12 @@ end
 
 ##
 
-@inline function calc_quantile(x,msk,yearday,yd)
-	d0=yearday[yd]
-	d1=[sum(mod1.( d0 .+ (-2:2),365) .==dd)==1 for dd in yearday]
+# 10th/90th percentile of `x` over the ±2 calendar-day window around calendar index `d0`
+# (1:366). Feb 29 samples are excluded from every window (see `FEB29` above); `msk`
+# selects the baseline period.
+@inline function calc_quantile(x,msk,yearday,d0)
+	win=mod1.(d0 .+ (-2:2),366)
+	d1=[(dd in win) && dd!=FEB29 for dd in yearday]
 	
 	sel=findall(msk .&& d1)
 	quantile(x[sel], [0.1, 0.9])
@@ -1087,14 +1111,16 @@ end
     x=ts.sst-ts.clim
 	msk=(ts.year.>=1992 .&& ts.year.<=2011)
 	
-	yearday=Date.(ts.year,ts.month,ts.day)-Date.(ts.year,1,1)
-	yearday=min.(1 .+ [yd.value for yd in yearday],365)
+	yearday=climindex.(ts.month,ts.day)
 
-	ts_low=zeros(365)
-	ts_high=zeros(365)
-	for yd in 1:365
-		ts_low[yd],ts_high[yd]=calc_quantile(x,msk,yearday,yd)
+	ts_low=zeros(366)
+	ts_high=zeros(366)
+	for d0 in 1:366
+		d0==FEB29 && continue
+		ts_low[d0],ts_high[d0]=calc_quantile(x,msk,yearday,d0)
 	end
+	ts_low[FEB29]=(ts_low[FEB28]+ts_low[MAR01])/2
+	ts_high[FEB29]=(ts_high[FEB28]+ts_high[MAR01])/2
 	
 	(low=ts_low[yearday],high=ts_high[yearday])
 end

@@ -57,6 +57,39 @@ _datadep_cached(name,file) = isfile(joinpath(Climatology.DataDeps.determine_save
     @test all(isfile,ld.actual)
     @test isempty(SST_FILES.local_days(mktempdir()).dates)
 
+    ## A1b. climatology day index: each calendar date keeps its own entry, in leap and non-leap years
+    ##      Feb 29 policy: mean and 10/90 thresholds are the averages of the 28 Feb and 1 Mar values
+    let D=Climatology.Dates, dts=collect(Date(1982,1,1):Day(1):Date(2025,12,31))
+        lst=SST_FILES.DataFrame(t=1:length(dts),year=D.year.(dts),month=D.month.(dts),day=D.day.(dts))
+        doy=Float64[(Date(2000,D.month(d),D.day(d))-Date(2000,1,1)).value for d in dts]
+        ts=SST_timeseries.calc(doy,lst)
+        @test ts.clim==doy                      # date-only signal is reproduced exactly (Feb 29 = mean of 28 Feb, 1 Mar)
+        @test length(unique(ts.clim[D.year.(dts).==2021]))==365
+        @test all(isfinite,ts.low) && all(isfinite,ts.high)
+
+        # deterministic "noise" whose amplitude differs between days, so that 28 Feb and 1 Mar thresholds differ
+        noise=Float64[sin(1.7*t)*(1+doy[t]/100) for t in 1:length(dts)]
+        sst=doy.+noise
+        ts1=SST_timeseries.calc(sst,lst)
+        pick(v,y,m,d)=v[findfirst(==(Date(y,m,d)),dts)]
+        for y in (1996,2000,2004,2008,2012,2020)        # leap years, inside and outside the baseline
+            for (v,nm) in ((ts1.clim,"clim"),(ts1.low,"low"),(ts1.high,"high"))
+                @test pick(v,y,2,29)≈(pick(v,y,2,28)+pick(v,y,3,1))/2
+            end
+        end
+        @test pick(ts1.low,2000,2,28)!=pick(ts1.low,2000,3,1)     # the test is not trivially satisfied
+        @test pick(ts1.high,2000,2,28)!=pick(ts1.high,2000,3,1)
+        # year-end wraparound is unchanged: 31 Dec (366) is not interpolated from 30 Dec/1 Jan
+        dec31=findall(d->D.month(d)==12 && D.day(d)==31 && 1992<=D.year(d)<=2011,dts)
+        @test pick(ts1.clim,2000,12,31)≈mean(sst[dec31])
+
+        # leap-day samples in the baseline must not influence any threshold
+        sst2=copy(sst); sst2[(D.month.(dts).==2) .&& (D.day.(dts).==29)].=1e3
+        ts2=SST_timeseries.calc(sst2,lst)
+        @test ts2.low==ts1.low && ts2.high==ts1.high
+        @test ts2.clim==ts1.clim
+    end
+
     ## A2. ERSST map data from synthetic monthly files (no downloads)
 
     erd=mktempdir()

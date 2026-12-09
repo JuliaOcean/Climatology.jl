@@ -9,7 +9,7 @@ ENV["DATADEPS_ALWAYS_ACCEPT"]=true
 #   SKIP_DOWNLOADS=true   bypass downloads / API calls that require server access.
 #                         Tests that need downloaded data are skipped (see test_SST.jl).
 #   TEST_GROUP=SST        run one group only. A comma-separated list also works, e.g. "SST,ECCO".
-#                         Groups: NCDatasetsExt, TimeSeries, SST, ECCO, SLA, SurfaceFluxes.
+#                         Groups: NCDatasetsExt, TimeSeries, SST, ECCO, SLA, SurfaceFluxes, Explorer.
 #                         Default (unset, empty or "all"): run everything.
 #
 # Examples:
@@ -19,7 +19,7 @@ _SKIP_DOWNLOADS = parse(Bool,get(ENV, "SKIP_DOWNLOADS", "false"))
 
 _groups = filter(!isempty,strip.(split(get(ENV, "TEST_GROUP", "all"),",")))
 _run(g) = isempty(_groups) || "all" in _groups || g in _groups
-let unknown=setdiff(_groups,["all","NCDatasetsExt","TimeSeries","SST","ECCO","SLA","SurfaceFluxes"])
+let unknown=setdiff(_groups,["all","NCDatasetsExt","TimeSeries","SST","ECCO","SLA","SurfaceFluxes","Explorer"])
     isempty(unknown) || error("unknown TEST_GROUP: $(join(unknown,", "))")
 end
 
@@ -63,4 +63,14 @@ _run("SurfaceFluxes") && @testset "SurfaceFluxes" begin
     da=Climatology.SurfaceFluxDiag((plot_type=:Qnet_cumsum,),(df=df,tim=data.tim,sst=sst))
     fi=plot(da)
     @test isa(fi,Figure)
+end
+
+# OISST Explorer (test/explorer/): synthetic tests only, no data and no network. Each file runs in its own process
+# with this test environment; a file whose packages (Zarr, WGLMakie) are not in it is reported as skipped, not as passed
+# (EXPLORER_TESTS_STRICT=true turns a skip into a failure). Details: test/explorer/run_tests.jl.
+_run("Explorer") && @testset "Explorer" begin
+    runner = joinpath(@__DIR__, "explorer", "run_tests.jl")
+    @test isfile(runner)
+    isfile(runner) && @test success(pipeline(ignorestatus(`$(Base.julia_cmd()) --startup-file=no --project=$(Base.active_project()) $runner`);
+        stdout = stdout, stderr = stderr))
 end

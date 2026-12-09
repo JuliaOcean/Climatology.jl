@@ -31,11 +31,14 @@ URIs = "5c2747f8-b7ea-4ff2-ba2e-563bfd36b1d4"
 MITgcm = "dce5fa8e-68ce-4431-a242-9469c69627a0"
 Makie = "ee78f7c6-11fb-53f2-987a-cfe4a2b5a57a"
 NCDatasets = "85f8d34a-cbdd-5861-8df4-14fed0d494ab"
+Zarr = "0a941bbe-ad1d-11e8-39d9-ab76183a1d99"
 
 [extensions]
 ClimatologyMITgcmExt = ["MITgcm"]
 ClimatologyMakieExt = ["Makie"]
+ClimatologyOISSTExplorerExt = ["Makie"]
 ClimatologyNCDatasetsExt = ["NCDatasets"]
+ClimatologyZarrExt = ["Zarr"]
 
 [compat]
 AirSeaFluxes = "0.1"
@@ -58,4 +61,5 @@ Statistics = "1"
 StatsModels = "0.7"
 TOML = "1"
 URIs = "1"
+Zarr = "0.10, 0.11"
 julia = "1.10"
