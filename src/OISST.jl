@@ -1024,7 +1024,12 @@ NOAA Coral Reef Watch and `heatwaveR`, 29 Feb is not estimated from its few
 baseline samples: its climatological mean and its `low`/`high` thresholds are
 the averages of the 28 Feb and 1 Mar values, and 29 Feb observations are
 excluded from every ±2-day threshold window. 31 Dec is not interpolated, and
-the windows wrap around the year end (366 → 1).
+the windows wrap around the year end (366 → 1). Because 29 Feb is excluded, the
+windows centred on 27 Feb, 28 Feb, 1 Mar and 2 Mar have 4 days instead of 5.
+
+The 1992–2011 baseline taken from `list` must contain a 29 Feb and give its 366
+(month, day) groups in calendar order (a list that begins on 1 Jan 1992 does). This
+is checked: an `ArgumentError` is thrown otherwise.
 
 Returns `(sst, clim, anom, title, year, month, day, low, high)`. `title`
 defaults to `"SST time series"` unless overridden.
@@ -1061,8 +1066,22 @@ end
 # estimated from the few leap-day samples in the baseline period.
 const FEB28, FEB29, MAR01 = 59, 60, 61
 
+# Slot k of `clim` is calendar day k only if the baseline gives 366 groups in calendar order. DataFrames does not
+# specify the order of `groupby` (it is sorted for integer keys in 1.8, by first appearance with `sort=false`, in which case
+# a baseline starting in a non-leap year puts 29 Feb last). So the group keys are checked, not only their number.
+function check_baseline(g)
+    n=length(g)
+    k=n==366 ? findfirst(i->climindex(g[i].month[1],g[i].day[1])!=i,1:n) : nothing
+    (n==366 && isnothing(k)) && return g
+    found=n!=366 ? "found $n (month,day) groups instead of 366" :
+        "slot $k holds $(g[k].month[1])-$(g[k].day[1]), not calendar day $k"
+    throw(ArgumentError("SST_timeseries: the 1992-2011 climatology baseline must give 366 (month,day) groups in calendar order " *
+        "(1 Jan first, 29 Feb 60th, 31 Dec last): it must contain a 29 Feb, e.g. start on 1 Jan 1992. " *
+        "Got: $found."))
+end
+
 @inline function clim(sst,list)
-    c=[mean(sst[a.t[:]]) for a in gdf_clim(list)]
+    c=[mean(sst[a.t[:]]) for a in check_baseline(gdf_clim(list))]
     c[FEB29]=(c[FEB28]+c[MAR01])/2
     c
 end

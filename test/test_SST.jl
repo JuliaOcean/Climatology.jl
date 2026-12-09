@@ -90,6 +90,78 @@ _datadep_cached(name,file) = isfile(joinpath(Climatology.DataDeps.determine_save
         @test ts2.clim==ts1.clim
     end
 
+    ## A1c. calendar index, interpolated slot 60, 366 -> 1 window wrap, baseline guard (pure functions, no files)
+    let D=Climatology.Dates, ST=SST_timeseries
+        dts=collect(Date(1982,1,1):Day(1):Date(2025,12,31))
+        mk(ds)=SST_FILES.DataFrame(t=1:length(ds),year=D.year.(ds),month=D.month.(ds),day=D.day.(ds))
+        lst=mk(dts)
+        idx=Float64[ST.climindex(D.month(d),D.day(d)) for d in dts]
+        sst0=idx.^2        # curved in the slot: an interpolated slot 60 (3601) differs from 60^2 (3600), and a wrong slot is visible
+
+        @testset "climindex" begin
+            @test ST.climindex(1,1)==1
+            @test ST.climindex(2,28)==59 && ST.climindex(2,29)==60 && ST.climindex(3,1)==61
+            @test ST.climindex(12,31)==366
+        end
+
+        c=ST.clim(sst0,lst)
+        @testset "clim: 366 slots, slot 60 interpolated" begin
+            others=[1:59;61:366]
+            @test length(c)==366
+            @test c[others]==Float64[k^2 for k in others]          # every other slot is its own baseline mean
+            @test c[60]==(c[59]+c[61])/2 && c[60]!=60.0^2
+        end
+
+        @testset "low/high: 366 slots, finite, slot 60 interpolated" begin
+            ts=ST.calc(idx.+Float64[sin(1.7*t)*(1+idx[t]/100) for t in eachindex(dts)],lst)
+            in2000=D.year.(dts).==2000                              # a leap year: one entry per slot, in slot order
+            for v in (ts.low,ts.high)
+                s=v[in2000]
+                @test length(s)==366 && all(isfinite,s)
+                @test s[60]≈(s[59]+s[61])/2 && s[59]!=s[61]
+            end
+        end
+
+        @testset "anomaly and climatology use the slot of the calendar date in non-leap years" begin
+            slots=Dict(Date(2021,2,28)=>59,Date(2021,3,1)=>61,Date(2023,3,1)=>61,Date(2021,12,31)=>366,Date(2024,12,31)=>366)
+            sst1=copy(sst0)
+            for d in keys(slots); sst1[findfirst(==(d),dts)]+=5; end   # all outside the 1992-2011 baseline: clim is unchanged
+            a=ST.anom(sst1,lst); rc=ST.repeatclim(sst1,lst); m=median(c)
+            for (d,slot) in slots
+                i=findfirst(==(d),dts)
+                @test rc[i]==slot^2                                     # 1 Mar -> 61 (not 60), 31 Dec -> 366 (not 365)
+                @test a[i]-m≈5                                          # (slot^2+5) - c[slot]
+            end
+        end
+
+        @testset "threshold window wraps 366 -> 1 and skips slot 60" begin
+            yd=repeat(1:366,10); all_=trues(length(yd))                 # each calendar slot ten times
+            # slot s is in the window of d0 iff the 90th percentile of the indicator of s is 1 (it is 0 otherwise)
+            window(d0)=findall(s->ST.calc_quantile(Float64.(yd.==s),all_,yd,d0)[2]==1,1:366)
+            @test window(100)==[98,99,100,101,102]
+            @test window(366)==[1,2,364,365,366]
+            @test window(1)==[1,2,3,365,366]
+            @test window(58)==[56,57,58,59]                             # 27 Feb to 2 Mar: 4 days, 29 Feb is excluded
+            @test window(59)==[57,58,59,61]
+            @test window(61)==[59,61,62,63]
+            @test window(62)==[61,62,63,64]
+        end
+
+        @testset "baseline guard" begin
+            bad(ds)=ST.calc(ones(length(ds)),mk(ds))
+            @test_throws ArgumentError bad(Date(1993,1,1):Day(1):Date(1995,12,31))   # no 29 Feb: 365 groups
+            @test_throws ArgumentError bad(Date(2015,1,1):Day(1):Date(2016,12,31))   # no baseline year: empty
+            # Groups in first-appearance order (`sort=false`, which DataFrames may use for the default): out of calendar order
+            # when the baseline starts in a non-leap year (29 Feb last) or inside a year (slot 60 is not 29 Feb).
+            grp(ds)=SST_FILES.groupby(mk(collect(ds)),[:month,:day];sort=false)
+            @test ST.check_baseline(grp(Date(1992,1,1):Day(1):Date(2011,12,31))) isa SST_FILES.GroupedDataFrame
+            @test_throws ArgumentError ST.check_baseline(grp(Date(1993,1,1):Day(1):Date(2011,12,31)))
+            @test_throws ArgumentError ST.check_baseline(grp(Date(1992,3,1):Day(1):Date(2011,12,31)))
+            err=try; bad(Date(1993,1,1):Day(1):Date(1995,12,31)); catch e; e; end
+            @test err isa ArgumentError && occursin("29 Feb",err.msg) && occursin("365",err.msg)
+        end
+    end
+
     ## A2. ERSST map data from synthetic monthly files (no downloads)
 
     erd=mktempdir()
