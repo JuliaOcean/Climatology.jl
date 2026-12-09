@@ -54,7 +54,7 @@ pth_out=joinpath(@__DIR__,"build", "examples")
 !isdir(pth_out) ? mkdir(pth_out) : nothing
 
 #lst=lst[3:4]
-lst=[]
+#lst=[]
 for i in lst
     println("PlutoSliderServer($i) started")
     fil_in=joinpath(@__DIR__,"..", "examples",i)
