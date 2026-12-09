@@ -1,6 +1,6 @@
 # The one place the OISST Explorer needs Zarr: opening the native store. Loaded when Zarr is: `using Zarr`.
 # Everything else of the native reader (cells, series, regions) is in Climatology.OISSTExplorer.OISSTNative and does not need Zarr.
-# Experimental (0.x). The body of `open_store` is unchanged from oisst_native_series.jl (examples/apps/OISST_explorer_wgl/ before the move).
+# Experimental (0.x). The body of `open_store` is unchanged from oisst_native_series.jl
 module ClimatologyZarrExt
 
 using Dates, Zarr
