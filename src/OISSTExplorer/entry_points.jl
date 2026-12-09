@@ -27,9 +27,8 @@ function build_explorer end
 """
     define_explorer(; data_path, stats_path, output_dir, zarr_path = nothing) -> NamedTuple
 
-The OISST Explorer figure from data on disk, with no notebook: the same steps as the cells of `examples/apps/OISST_explorer_wgl.jl`
-(source, file list, 10x10 degree averages, native store, adapter), then [`build_explorer`](@ref). Used by the documentation build and
-the demos. Nothing is downloaded or written: `data_path` and `stats_path` are only read, and `output_dir` is only the folder the
+The OISST Explorer figure from data on disk: it resolves the source, reads the file list and the 10x10 degree averages, opens the
+native store (if any), builds the adapter, then calls `build_explorer`. Used by the documentation build. Nothing is downloaded or written: `data_path` and `stats_path` are only read, and `output_dir` is only the folder the
 figure would use for its exports (none is made).
 
 - `data_path`: folder of daily files (`YYYYMM/oisst-avhrr-v02r01.YYYYMMDD.nc`) and the file list `oisst_whole_file_list.csv`.
@@ -86,7 +85,7 @@ end
     explorer_stats(r) -> String
 
 The text the figure itself reports (the *Details* and *Activity* groups of the control column, as plain lines) for the result `r` of
-[`define_explorer`](@ref): the number of days and their dates, the number of 10x10 degree cells, *Details* and *Activity*. The documentation build
+`define_explorer`: the number of days and their dates, the number of 10x10 degree cells, *Details* and *Activity*. The documentation build
 prints it and saves it next to the figure, so every build shows what the figure was made from.
 """
 function explorer_stats(r)

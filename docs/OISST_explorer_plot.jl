@@ -22,8 +22,4 @@ println(read(stats_wgl, String))
 isfile(png_wgl) || error("OISST Explorer preview was not written: $png_wgl")
 println("OISST Explorer Cairo preview saved: $png_wgl ($(length(oisst_docs.days.dates)) days, $(first(oisst_docs.days.dates)) to $(last(oisst_docs.days.dates)); $(oisst_docs.n_cells) box cells)")
 
-deploydocs(;
-    repo="github.com/JuliaOcean/Climatology.jl",
-)
-
 

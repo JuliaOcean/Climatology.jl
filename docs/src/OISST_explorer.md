@@ -1,55 +1,63 @@
 # OISST Explorer
 
-An interactive explorer for NOAA's daily OISST v2.1 sea surface temperature (1/4°, 1982 to now), written as a
-[Pluto](https://plutojl.org) notebook that draws a [WGLMakie](https://docs.makie.org/stable/explanations/backends/wglmakie)
-figure: a map, a time series, a density panel, a date slider and a column of controls.
+An interactive explorer for NOAA's daily OISST v2.1 sea surface temperature (1/4°, 1982 to now), built by the package function
+`Climatology.OISSTExplorer.define_explorer`. It returns a [Makie](https://docs.makie.org) figure
+(interactive with [WGLMakie](https://docs.makie.org/stable/explanations/backends/wglmakie)):
+a map, a time series, a density panel, a date slider and a column of controls.
 
-The notebook is [`examples/apps/OISST_explorer_wgl.jl`](https://github.com/JuliaOcean/Climatology.jl/blob/master/examples/apps/OISST_explorer_wgl.jl). The code is part of the package (`Climatology.OISSTExplorer`, experimental in 0.x; the figure and the Zarr reader are package extensions that load with Makie and Zarr). The folder [`examples/apps/OISST_explorer_wgl/`](https://github.com/JuliaOcean/Climatology.jl/tree/master/examples/apps/OISST_explorer_wgl) keeps the README, the manual checklist and a local check.
+The code is part of the package (`Climatology.OISSTExplorer`, experimental in 0.x; the figure and the Zarr reader are package extensions that load with Makie and Zarr).
 
 ## Dashboard preview
 
 ![OISST Explorer dashboard](../examples/OISST_explorer_wgl.png)
 
-This image is a static snapshot, generated during the documentation build: the Explorer runs locally in Pluto, and the buttons, menus and map clicks do not work on this page.
-The build makes it with the package function `Climatology.OISSTExplorer.define_explorer` (which calls `build_explorer`) and CairoMakie, not by running the notebook. It also writes
+This image is a static snapshot, generated during the documentation build: the Explorer is interactive only when run from Julia with WGLMakie, and the buttons, menus and map clicks do not work on this page.
+The build makes it with the package function `Climatology.OISSTExplorer.define_explorer` (which calls `build_explorer`) and CairoMakie. It also writes
 the text that the figure itself reports, [`OISST_explorer_wgl_stats.txt`](../examples/OISST_explorer_wgl_stats.txt): the number of days and their dates, and the contents of the *Details* and *Activity* groups.
 If the build cannot make the figure, it stops with an error at that step.
 
 What the snapshot contains depends on the data the documentation build has:
 
-- The map shows the latest days of the short demo (about 30 days, fetched into a temporary folder), so its dates are recent and the date slider covers only that span.
-- The series panel shows a 10°×10° box mean from the precomputed climatology statistics, which end in 2024. The cursor marks the map date, so it sits to the right of the plotted series.
-- The 0.25° series up to the present needs a native Zarr store (`OISST_ZARR_OUT`, see below). The documentation build has none (it ignores `OISST_ZARR_OUT`), so the map comes from the demo NetCDF files, the series is the 10°×10° box mean, and the *Series* menu has no native option; *Activity* says "Native series unavailable: No native Zarr folder configured …".
-- *Details* (the *Details* group of the control column, closed in the image) would list the temporary folder of the build (the build sets `OISST_PATH` to the demo files it downloads, so the app runs in its "local files" mode), not a data folder of yours.
+- The map shows the latest days of a short demo set (about 30 daily files, which the build downloads into a temporary folder and passes as `data_path`), so its dates are recent and the date slider covers only that span.
+- The series panel shows a 10°×10° box mean from the precomputed climatology statistics, which do not reach the latest days. The cursor marks the map date, so it sits to the right of the plotted series.
+- The 0.25° series up to the present needs a native Zarr store (the `zarr_path` argument, see below). The documentation build passes none, so the map comes from the demo NetCDF files, the series is the 10°×10° box mean, and the *Series* menu has no native option; *Activity* says "Native series unavailable: No native Zarr folder configured …".
+- *Details* (the *Details* group of the control column, closed in the image) would list the temporary folder of the build, not a data folder of yours.
 
 A local run with a data folder and a native store gives the full record and a series that reaches the latest day.
 
 ## Running it
 
-Run it from a checkout of Climatology.jl (the notebook looks for its support folder next to itself, then in the checkout):
-
 ```julia
-using Pluto
-Pluto.run(notebook = "examples/apps/OISST_explorer_wgl.jl")   # path inside the Climatology.jl checkout
+using Climatology
+using WGLMakie, NCDatasets      # WGLMakie: interactive; CairoMakie: static figure. Add `using Zarr` only for a native store.
+
+stats = Climatology.downloads.OISST_stats_download()   # 10°×10° statistics and monthly climatology (downloaded once)
+r = Climatology.OISSTExplorer.define_explorer(;
+    data_path = "path/to/OISST",    # daily files YYYYMM/oisst-avhrr-v02r01.YYYYMMDD.nc and oisst_whole_file_list.csv
+    stats_path = stats,
+    output_dir = mktempdir(),       # exports go to <output_dir>/exports
+    # zarr_path = "path/to/store",  # optional native Zarr store
+)
+r.figure
 ```
 
-Where the data come from (set before starting Julia; the first match wins):
+`define_explorer` takes these keyword arguments:
 
-| Setting | Meaning |
+| Argument | Meaning |
 |:--|:--|
-| `ENV["OISST_PATH"]` | folder of daily OISST files (`YYYYMM/oisst-avhrr-v02r01.YYYYMMDD.nc`). **Read only**: the explorer never writes there. |
-| `ENV["OISST_ZARR_OUT"]` | optional folder of a prebuilt native Zarr store of the full record. Read only. It gives the series of a single 0.25° cell and the polygon series. Without it the series are 10° box means. |
-| neither | `short_demo = true` (the default in the setup cell) fetches about 30 recent days from NOAA into a temporary folder (the only place the notebook writes data to). The native Zarr store is not used in this mode. |
+| `data_path` | folder of daily OISST files (`YYYYMM/oisst-avhrr-v02r01.YYYYMMDD.nc`) and the file list `oisst_whole_file_list.csv`. **Read only**: the explorer never writes there. It is an error if the folder has no daily files. |
+| `stats_path` | folder with the statistics `lowres_oisst_sst_10.0.csv` and `OISST_mean_monthly_1992_2011.nc`, as given by `Climatology.downloads.OISST_stats_download()`. Read only. |
+| `output_dir` | the folder under which exports are written (`output_dir/exports`, see [Exports](@ref OISST-Explorer-exports) below). Nothing is created until you export. |
+| `zarr_path` | optional folder of a prebuilt native Zarr store of the full record (`manifest.csv`, `sst_30x30x30.zarr`). Read only. It gives the series of a single 0.25° cell and the polygon series. Without it, or if the folder cannot be opened, the series are 10° box means and the reason is in *Activity*. |
 
-The setup cell also takes `output_config`, see [Exports](@ref OISST-Explorer-exports) below.
+`define_explorer` does **not** read `ENV["OISST_PATH"]` or `ENV["OISST_ZARR_OUT"]`, and it downloads nothing: getting the daily files is up to you
+(`SST_processing.download_files(path = ..., short_demo = true)` fetches about 30 recent days, as the documentation build does). The arguments
+`short_demo` and `output_config` do not apply to `define_explorer`.
+`explorer_stats(r)` returns the text of the *Details* and *Activity* groups, as the documentation build saves it.
 
 The figure is a package extension, so it needs a Makie backend loaded first: `using WGLMakie` for the interactive figure (or `using CairoMakie` for a static one),
 together with `using NCDatasets` to read the daily files. The native Zarr reader needs `using Zarr`; without it the explorer works with the 10°×10° box series.
 Calling `build_explorer` without a backend gives an error that says so.
-
-!!! warning
-    The notebook's embedded package environment is still being prepared for release and refers to a local checkout.
-    Until it is regenerated, run the notebook from a Climatology.jl checkout as above.
 
 ## The figure
 
@@ -104,7 +112,7 @@ the newest file (the files are usually a few days ahead of the store). This has 
   *Monthly-climatology anomaly* works under Zarr (it is the Zarr SST minus the monthly climatology file). *Details* says which source the map on screen came from.
 - The *Cursor:* label in the series plot says "(map shows <date>)" whenever the map on screen is of another day than the slider, and the contours always belong to the map shown.
 
-Without a Zarr store (demo mode, or a data folder without a store) the only source is the NetCDF files and the series is the 10°×10° box mean.
+Without a Zarr store the only source is the NetCDF files and the series is the 10°×10° box mean.
 If the store is shorter than the files, *Activity* says at the start how many newer days exist only as NetCDF files.
 
 ### [Details and Activity](@id OISST-Explorer-details)
@@ -112,7 +120,7 @@ If the store is shorter than the files, *Activity* says at the start how many ne
 The last two groups of the control column are text windows of 18 lines. The ▲ ▼ buttons scroll them by half a window, and the hint next to them says how many lines are hidden above or below.
 Long folder names are shortened in the middle with `…`. Opening one closes the others, and the figure keeps its size.
 
-- **Details**: the current settings and provenance, one fact per line: the data source mode, `OISST_PATH` (set or not, read only), the native Zarr store
+- **Details**: the current settings and provenance, one fact per line: the data source mode, the data folder (listed as `OISST_PATH`, read only), the native Zarr store
   (its folder, read only, the days it covers, or why there is none), the time-series source and date range, the running mean, the selected date and field, the map source,
   the polygon, the output folder and why it was chosen, the file name of the last export, a short sentence on what the series panel draws, and the full provenance text.
 - **Activity**: what happened in this session, newest first, as `HH:MM info|warn|refused message` (at most three lines per entry): exports (the file name only), a point selected (`Point selected: 154.875°W, 25.125°N`),
@@ -126,11 +134,8 @@ Both are inside the control column, so *Save clean dashboard PNG* leaves them ou
 
 The *Export* group has five buttons: *Save dashboard as PNG* (the whole figure as displayed, controls included), *Save clean dashboard PNG*
 (the same without the controls; the file name has `_clean`, so the two never overwrite each other), *Save map as PNG*,
-*Save series as PNG* and *Save data snapshot (JLD2)*. Everything is written to one output folder, shown in *Details*:
-
-1. `output_config` in the notebook's setup cell, if you set it,
-2. otherwise `ENV["OISST_EXPLORER_OUTPUT"]`,
-3. otherwise `~/OISST_explorer_output`.
+*Save series as PNG* and *Save data snapshot (JLD2)*. Everything is written to one output folder, shown in *Details*.
+With `define_explorer` it is `joinpath(output_dir, "exports")`, and *Details* gives `define_explorer` as the reason it was chosen.
 
 The folder is checked before anything is created. It is refused, with a message in the status line and an entry in *Activity*, if it is, lies inside, or contains
 one of the data folders (links are resolved), and an export then writes nothing and creates nothing.
@@ -143,14 +148,11 @@ and the provenance); read it with `JLD2.load(file, "meta")`. There is no reader 
 - The polygon series is refused for a polygon that crosses 0°E, and for one that crosses the edge of the map at 160°W (such a polygon also has no map mean).
   The map mean works across 0°E.
 - The polygon series and the single-cell series need a prebuilt native Zarr store. How to build it is not covered here.
-- Demo mode needs the network and shows only what NOAA's recent files and the downloaded statistics allow; there is no native series.
-- The static views further down the notebook (the other plots) still use longitudes 0–360° and their own wording.
 - The static docs page is a snapshot (see above).
-- In Pluto the map on screen can occasionally disagree with the cursor position (the point the click selects and the point shown). This has only been seen in Pluto, not in a web browser, and is not fixed.
 - The *Activity* log is in the order things were written: when a source switch causes a clamp or a warning, the line *Map source: …* appears below (older than) that warning, although it caused it.
 - After a failed read (a day or field the data cannot serve), asking for the same day again does not retry: move to another day, or change the field or the map source, and then come back.
 
 ## Tests
 
 The synthetic tests of the app run with `TEST_GROUP=Explorer SKIP_DOWNLOADS=true` through `Pkg.test()`, or with
-`test/explorer/run_tests.jl`; they need neither data nor network. See the `README.md` in the support folder.
+`test/explorer/run_tests.jl`; they need neither data nor network.
