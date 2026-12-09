@@ -17,6 +17,7 @@ makedocs(;
         "Examples" => "examples.md",
         "ECCO" => "ECCO.md",
         "SST" => "SST.md",
+        "OISST Explorer" => "OISST_explorer.md",
         "API" => "API.md",
     ],
     repo="https://github.com/JuliaOcean/Climatology.jl/blob/{commit}{path}#L{line}",
@@ -37,6 +38,7 @@ earth_jpg=joinpath(MeshArrays.mydatadep("basemap_jpg1"),
 fil=Climatology.MeshArrays.demo.download_polygons("countries.geojson")
 
 ENV["OISST_PATH"]=joinpath(tempdir(),"OISST_PATH")
+#delete!(ENV, "OISST_ZARR_OUT")
 input_path = get(ENV, "OISST_PATH", "files")
 files_list=SST_processing.download_files(path=input_path,short_demo=true)
 path_OISST_stats=Climatology.downloads.OISST_stats_download()
@@ -62,6 +64,8 @@ for i in lst
     cp(fil_in,fil_out[1:end-4]*"jl")
     println("PlutoSliderServer($i) completed")
 end
+
+include("OISST_explorer_plot.jl")
 
 deploydocs(;
     repo="github.com/JuliaOcean/Climatology.jl",

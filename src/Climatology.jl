@@ -35,6 +35,7 @@ import Dataverse.downloads: Downloads
 include("types.jl")
 include("downloads.jl")
 include("OISST.jl")
+include("OISSTExplorer/OISSTExplorer.jl")   # after OISST.jl: the adapter imports SST_FILES, SST_coarse_grain, SST_timeseries
 include("SSH.jl")
 include("ECCO.jl")
 include("GLM.jl")
@@ -82,6 +83,7 @@ export SurfaceFluxDiag, ERA5
 __init__() = begin
     ScratchSpaces.__init__scratch()
     downloads.__init__standard_diags()
+    OISSTExplorer._register_hints()
 end
 
 end # module

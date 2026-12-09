@@ -9,7 +9,6 @@ NOAA's OISST sea surface temperature product.
 
 ## Supported `plot_type`s
 
-<!-- TODO: confirm this list against src/types.jl's SST section -->
 | `plot_type` | Description |
 |---|---|
 | `:by_time` | time series over a chosen `period` |
