@@ -1,5 +1,5 @@
 OISST Explorer
-days: 29, from 2026-11-09 to 2026-12-07
+days: 29, from 2026-11-10 to 2026-12-08
 10x10 degree box cells in the averages table: 546
 
 --- Details ---
@@ -8,17 +8,17 @@ OISST_PATH: set, /tmp/OISST_PATH (read only)
 Native Zarr store: not available
 Time series: 10° box mean; full record
 Running mean: off (daily values)
-Map date: 2026-12-07, Monthly-climatology anomaly
+Map date: 2026-12-08, Monthly-climatology anomaly
 Map source: NetCDF files
 Polygon: none
-Output folder: /tmp/jl_ow6D8q/exports (define_explorer)
+Output folder: /tmp/jl_H4EiBn/exports (define_explorer)
 Last export: none yet
 Series: Daily-climatology anomaly, 10.0°×10.0° box mean, centre (205.0°E, 25.0°N).
 Provenance: Data: local OISST files (read only)  |  Map: Monthly-climatology anomaly = SST minus the 1992–2011 monthly climatology, from NetCDF files  |  Series: Daily-climatology anomaly = SST minus the 1992–2011 calendar-day mean of the same cell or polygon; 10° box mean  |  Reference period 1992–2011  |  Map centred on 20°E, edge at 160°W  |  Climatology.jl v0.7.0
 
 --- Activity (newest first) ---
-15:32 info Native series unavailable: No
+19:56 info Native series unavailable: No
   native Zarr folder configured (config
   zarr_path or ENV["OISST_ZARR_OUT"]):…
-15:31 info Data source: local OISST files,
+19:56 info Data source: local OISST files,
   read only
