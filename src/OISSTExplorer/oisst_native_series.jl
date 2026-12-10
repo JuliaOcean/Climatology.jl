@@ -188,7 +188,7 @@ end
 """
     manifest_text(plan) -> String
 
-The text of `manifest.csv` for `plan` (a result of [`plan_days`](@ref)): the header `$MANIFEST_HEADER`, then one row per day with the index on the
+The text of `manifest.csv` for `plan` (a result of `plan_days`): the header `$MANIFEST_HEADER`, then one row per day with the index on the
 time axis (1 to N), the date, the file name only (no folder) and `true` for a preliminary file. The same format that `open_store` reads.
 """
 function manifest_text(plan)
@@ -206,16 +206,16 @@ end
 """
     write_store(; data_path, store_dir, start = Date(1982, 1, 1), stop = nothing, verbose = true, verify = true, read_day = <NCDatasets reader>) -> NamedTuple
 
-Build a native store (what [`open_store`](@ref) reads) from the daily OISST files in `data_path` (read only): `store_dir/$STORE_NAME` (raw `Int16`,
-`(1440, 720, ntime)`, chunks `(30, 30, 30)`, Zarr v2, blosc lz4) and `store_dir/$MANIFEST_NAME`, for the days that [`plan_days`](@ref) finds from `start` to `stop`.
+Build a native store (what `open_store` reads) from the daily OISST files in `data_path` (read only): `store_dir/$STORE_NAME` (raw `Int16`,
+`(1440, 720, ntime)`, chunks `(30, 30, 30)`, Zarr v2, blosc lz4) and `store_dir/$MANIFEST_NAME`, for the days that `plan_days` finds from `start` to `stop`.
 Needs Zarr (`using Zarr`) and, to read the files, NCDatasets (`using NCDatasets`); the method lives in the extension `ClimatologyZarrExt`.
 
-`store_dir` must not exist or must be empty, and must not be `data_path` or inside it (also through links); see [`check_store_dir`](@ref). Nothing is ever deleted or
-overwritten. The array is written to `$STORE_NAME.partial`, 30 days at a time, and each file is checked first ([`check_source_day`](@ref)). Only after the last day are
+`store_dir` must not exist or must be empty, and must not be `data_path` or inside it (also through links); see `check_store_dir`. Nothing is ever deleted or
+overwritten. The array is written to `$STORE_NAME.partial`, 30 days at a time, and each file is checked first (`check_source_day`). Only after the last day are
 `_SUCCESS` written, the folder renamed and `$MANIFEST_NAME` written, in that order, so a run that stops leaves a folder that `open_store` refuses.
 
 `read_day(path)` returns `(raw, fill, scale, offset)` for one daily file: `raw` the `(1440, 720)` raw `Int16` array and the three attributes of `sst`. The default reads the
-files through `Climatology.read_Dataset` (NCDatasets); a test can pass a fake. With `verify = true` the finished store is checked with [`verify_store`](@ref) (20 days against the
+files through `Climatology.read_Dataset` (NCDatasets); a test can pass a fake. With `verify = true` the finished store is checked with `verify_store` (20 days against the
 source files); if it does not pass, `_SUCCESS` is renamed to `_FAILED_CHECK` (so `open_store` refuses the store; nothing is deleted) and an error lists the problems. Returns `(store_path, manifest_path, ndays, first, last, gaps, preliminary, bytes, verified, compared)`.
 """
 function write_store end   # the method is in ClimatologyZarrExt (loaded with Zarr)
@@ -223,13 +223,13 @@ function write_store end   # the method is in ClimatologyZarrExt (loaded with Za
 """
     verify_store(store_dir; data_path = nothing, days = 20, all_days = false, read_day = <NCDatasets reader>) -> NamedTuple
 
-Read-only check of a native store (what [`write_store`](@ref) makes; also of an older one). Returns `(ok, problems, ndays, compared, structure_only)`; `problems` is a list of
+Read-only check of a native store (what `write_store` makes; also of an older one). Returns `(ok, problems, ndays, compared, structure_only)`; `problems` is a list of
 sentences, empty when `ok`. Needs Zarr (`using Zarr`); the method lives in the extension `ClimatologyZarrExt`. Nothing is written.
 
 Always checked: what `open_store` checks (the `_SUCCESS` marker, the manifest, `Int16`, the size), the chunks `(30, 30, 30)`, and that each manifest row's file name has the
 same date and preliminary flag. With `data_path` (the folder of the daily files) it also compares the stored raw `Int16` map of `days` days, evenly spaced and including the first and
 the last, with the raw array of the same day's source file, cell by cell (`all_days = true`: every day, which reads every file); `compared` counts the days that were equal. Needs NCDatasets
-for that, unless `read_day` is given (see [`write_store`](@ref)). `write_store` calls it after writing (`verify = true`).
+for that, unless `read_day` is given (see `write_store`). `write_store` calls it after writing (`verify = true`).
 """
 function verify_store end   # the method is in ClimatologyZarrExt (loaded with Zarr)
 
