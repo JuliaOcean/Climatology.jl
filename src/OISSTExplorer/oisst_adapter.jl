@@ -1,6 +1,6 @@
 # OISST dataset adapter for the interactive explorer: the OISST-specific data access, with no Makie, no
-# Observables and no status text side effects. The notebook builds one adapter from what its data cells already
-# produce and calls these functions; the generic layers (explorer_core.jl, explorer_makie.jl) never see it.
+# Observables and no status text side effects. `define_explorer` builds one adapter from the days, the statistics and the
+# optional store, and the figure calls these functions; the generic layers (explorer_core.jl, explorer_makie.jl) never see it.
 #   * map_sources: which map sources exist (Zarr store opened or not)
 #   * map_check, map_field: the map of one day (field, colour range, colormap, title) from Zarr or the daily NetCDF files. The source is
 #     strict: Zarr means the Zarr store only and NetCDF the daily files only, there is no silent fallback from one to the other.
@@ -24,7 +24,7 @@ export OISSTAdapterData, map_sources, map_check, map_field, zarr_clamp, zarr_cov
 """
     OISSTAdapterData(; days, native, file_climatology, list = nothing, gdf = nothing, calc, box_series, map_data)
 
-`days` is the result of `SST_FILES.local_days` (fields `dates` and `files`), `native` is the notebook's description
+`days` is the result of `SST_FILES.local_days` (fields `dates` and `files`), `native` is the description
 of the Zarr store (`mod`, `store`, `aligned`; `store === nothing` when it could not be opened) and `file_climatology`
 the monthly 1992-2011 climatology file. `native.mod` is loaded at run time, so its functions are called through
 `Base.invokelatest`. `list` is the file list (`SST_FILES.read_files_list`) and `gdf` the 10 degree coarse-grained

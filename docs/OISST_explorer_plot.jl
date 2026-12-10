@@ -2,10 +2,9 @@
 # -------------------------------------------------------------------
 # OISST Explorer static documentation preview.
 #
-# Built here, not from the Pluto notebook: the package function
-# `OISSTExplorer.define_explorer` makes the figure from the demo files and
-# the 10x10 degree averages downloaded above (no native Zarr store, no
-# WGLMakie, no PlutoUI) and CairoMakie saves it.
+# The package function `OISSTExplorer.define_explorer` makes the figure from
+# the demo files and the 10x10 degree averages downloaded above (no native
+# Zarr store, no WGLMakie) and CairoMakie saves it.
 # The app is interactive only when run locally (docs/src/OISST_explorer.md).
 # -------------------------------------------------------------------
 

@@ -1,6 +1,6 @@
 # The interactive OISST Explorer figure as a function ("build_explorer"): all the Makie wiring (map, series, density, the seven control groups,
 # selection tools, exports), with no data access of its own. The data come in as arguments, so a test can pass fakes (see test_explorer_app.jl) and the
-# notebook passes the real ones. Part of the extension ClimatologyOISSTExplorerExt (loaded with Makie): this method extends the stub
+# `define_explorer` passes the real ones. Part of the extension ClimatologyOISSTExplorerExt (loaded with Makie): this method extends the stub
 # `Climatology.OISSTExplorer.build_explorer`, whose docstring describes the arguments.
 module ExplorerApp
 

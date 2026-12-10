@@ -1,5 +1,5 @@
 # Entry points of the OISST Explorer. Experimental (0.x): names and signatures may change in a minor version.
-#   define_explorer, explorer_stats  the figure from OISST files on disk (and an optional Zarr store), no notebook: plain code, needs nothing at load time;
+#   define_explorer, explorer_stats  the figure from OISST files on disk (and an optional Zarr store): plain code, needs nothing at load time;
 #                                    calling it needs the extensions' packages loaded by the caller (a Makie backend, NCDatasets, and Zarr for a store)
 #   build_explorer, open_store        stubs: the package itself has no Makie and no Zarr; their methods live in ClimatologyOISSTExplorerExt and ClimatologyZarrExt,
 #                                    and the error hint at the end of this file says what to load when a method is missing
@@ -53,7 +53,7 @@ function define_explorer(; data_path, stats_path, output_dir, zarr_path = nothin
     list = SST_FILES.read_files_list(path = source.input_path)   # read only (file_lists would rewrite the CSVs)
     (df, gdf, kdf) = SST_coarse_grain.lowres_read(fil = "lowres_oisst_sst_10.0.csv", path = stats_path)
 
-    # Native store (the notebook's `native` cell). `open_store` is the method added by ClimatologyZarrExt, so it is called through `invokelatest`,
+    # Native store (optional). `open_store` is the method added by ClimatologyZarrExt, so it is called through `invokelatest`,
     # and a failure (Zarr not loaded, folder not a store) only turns the native option off.
     native = let m = OISSTNative, store = nothing, dir = "", errs = String[]
         isempty(source.message) || push!(errs, source.message)

@@ -1,5 +1,5 @@
 # Generic, dataset-independent logic of the interactive explorers: no Makie, no widgets, no data access.
-# The notebook keeps the Observables and calls these functions, then writes the result into them.
+# The figure (`build_explorer`) keeps the Observables and calls these functions, then writes the result into them.
 #   * the display frame: data longitude 0-360 <-> display longitude -160...200 (centre 20E), the column order of the
 #     displayed grid, wrapped -180...180 labels, and the longitude / latitude ticks
 #   * resolve_range: the "Dates:" text -> full record, a day-index range, or an error message
@@ -928,7 +928,7 @@ box_centre(box) = length(box) >= 3 ? (lon = (box[1][1] + box[3][1]) / 2, lat = (
     details_text(; mode, oisst_path_env, input_path, zarr_dir, zarr_coverage, map_source, series_source, series_range, nday, map_variable,
                  map_date, polygon_vertices, polygon_closed, series, output_dir, output_note, last_export, provenance, path_chars = 40) -> String
 
-The text of the *Details* group (wrapped and shown in a scrolling window by the notebook): the current provenance and settings, one fact per line
+The text of the *Details* group (wrapped and shown in a scrolling window by the figure): the current provenance and settings, one fact per line
 (`Label: value`), built only from plain values so that it can be tested without a figure. It describes the state now, not what happened (that is the activity
 log). Nothing in it comes from, or goes to, a snapshot. Every path is written with `~` and clipped to `path_chars` characters in the middle (`clip_path`), also
 inside the message `output_note`.
