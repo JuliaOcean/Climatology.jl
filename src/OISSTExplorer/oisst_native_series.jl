@@ -9,6 +9,7 @@
 module OISSTNative
 
 using Dates
+import ...Climatology: SST_FILES   # three dots: OISSTNative -> OISSTExplorer -> Climatology (the package being loaded)
 
 const NLON, NLAT = 1440, 720
 const DEG = 0.25
@@ -157,6 +158,49 @@ function region_series(s::Store, mask::AbstractMatrix{Bool}; block::Integer = 36
     cart = findall(msub)
     lons = [LON0 + DEG * (I[c[1]] - 1) for c in cart]; lats = [LAT0 + DEG * (J[c[2]] - 1) for c in cart]
     return (sst = sst, n_valid = nv, cells = length(cart), lon = extrema(lons), lat = extrema(lats))
+end
+
+# ---- Making a store: which days, and the manifest (no Zarr needed; the writer itself is in ClimatologyZarrExt) ------------------------
+
+const MANIFEST_NAME = "manifest.csv"
+const MANIFEST_HEADER = "time_index,date,filename,is_preliminary"
+
+"""
+    plan_days(data_path; start = Date(1982, 1, 1), stop = nothing) -> NamedTuple
+
+The days a store built from the daily files in `data_path` (`YYYYMM/oisst-avhrr-v02r01.YYYYMMDD.nc`, read only: only the folder is listed)
+would hold, one file per date, from `start` to `stop` (`nothing`: the last day found). A final file is preferred to a `_preliminary` one
+for the same date (`SST_FILES.local_days`). Returns `(dates, files, preliminary, gaps)`: the sorted dates, the file actually used for each
+(full paths), whether it is preliminary, and the dates missing between the first and the last day (a gap is allowed: the manifest is the time axis).
+Throws `ArgumentError` when the folder does not exist, `start > stop`, or no day is found in the range.
+"""
+function plan_days(data_path::AbstractString; start::Date = Date(1982, 1, 1), stop::Union{Date,Nothing} = nothing)
+    isdir(data_path) || throw(ArgumentError("OISST data folder not found: $data_path"))
+    (stop === nothing || start <= stop) || throw(ArgumentError("start ($start) is after stop ($stop)"))
+    d = SST_FILES.local_days(data_path)
+    keep = [t >= start && (stop === nothing || t <= stop) for t in d.dates]
+    any(keep) || throw(ArgumentError("no daily OISST files from $start to $(stop === nothing ? "the last day" : stop) in $data_path"))
+    dates = d.dates[keep]
+    gaps = collect(setdiff(first(dates):Day(1):last(dates), dates))
+    return (dates = dates, files = d.actual[keep], preliminary = d.preliminary[keep], gaps = gaps)
+end
+
+"""
+    manifest_text(plan) -> String
+
+The text of `manifest.csv` for `plan` (a result of [`plan_days`](@ref)): the header `$MANIFEST_HEADER`, then one row per day with the index on the
+time axis (1 to N), the date, the file name only (no folder) and `true` for a preliminary file. The same format that `open_store` reads.
+"""
+function manifest_text(plan)
+    n = length(plan.dates)
+    (length(plan.files) == n && length(plan.preliminary) == n) || throw(ArgumentError("plan fields have different lengths"))
+    (issorted(plan.dates) && allunique(plan.dates)) || throw(ArgumentError("plan dates are not strictly increasing"))
+    io = IOBuffer()
+    println(io, MANIFEST_HEADER)
+    for k in 1:n
+        println(io, k, ",", plan.dates[k], ",", basename(plan.files[k]), ",", plan.preliminary[k])
+    end
+    return String(take!(io))
 end
 
 end # module
