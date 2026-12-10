@@ -27,12 +27,17 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     # otherwise Pluto rebuilds the whole figure (the "white-out") on every date change.
     # Display frame (explorer_core.jl): the data stay on 0-360 degE, in the map_obs.z order; the map shows `centre - 180 ... centre + 180` degE
     # (default centre -160: -340...20 degE), so the plotted copies of fields and masks have their columns rotated (map_perm).
-    centre = Float64(centre)
-    frame_w, frame_e = explorer_core.frame_west(centre), explorer_core.frame_east(centre)
+    # The centre can change while the figure is open (the Centre box, `set_centre!`): it and the column order are Observables, and the code below reads them
+    # at the moment of use (`centre_obs[]`, `map_perm()`, `map_lon()`), never a copy taken at build time.
+    centre_obs = Observable(Float64(centre))
     data_lon = collect(range(0.125, 359.875; length = 1440))
-    map_perm, map_lon = explorer_core.display_order(data_lon; centre)     # map_lon: display longitudes, ascending from centre - 180
+    frame_state = Observable(explorer_core.display_order(data_lon; centre = centre_obs[]))   # (perm, display longitudes ascending from centre - 180)
+    map_perm() = frame_state[][1]
+    map_lon() = frame_state[][2]
+    map_lon_obs = lift(s -> s[2], frame_state)
     map_lat = collect(range(-89.875, 89.875; length = 720))
-    z_display(z) = explorer_core.to_display_order(z, map_perm)
+    z_display(z) = explorer_core.to_display_order(z, map_perm())
+    frame_edges() = (explorer_core.frame_west(centre_obs[]), explorer_core.frame_east(centre_obs[]))
     map_obs = (
         z = Observable(fill(NaN32, 1440, 720)),
         colorrange = Observable((-4.0, 4.0)),
@@ -67,7 +72,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     SST_YLABEL_R = explorer_core.NAME_SST * " (degC), right axis\n(scale differs from the anomaly)"
     series_title = Observable("")
     initial_lon, initial_lat = 205.0, 25.0   # the figure never reads sst_lon / sst_lat
-    req_xy = Observable(Point2f(explorer_core.data_to_display(initial_lon; centre), initial_lat))   # display longitude
+    req_xy = Observable(Point2f(explorer_core.data_to_display(initial_lon; centre = centre_obs[]), initial_lat))   # display longitude
     box_xy = Observable(Point2f[])
     # Fixed-value contour overlays (independent of the base map field). `nothing` = Off. Each overlay has its own
     # field (monthly-climatology anomaly, absolute SST), level, data and visibility; they are updated in place.
@@ -85,13 +90,13 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
         xlabel = map_xlabel, xlabelsize = 12, ylabel = "latitude", aspect = DataAspect())
     cmap = Observable{Any}(:curl)
     map!((d, c) -> c === :default ? d : c, cmap, map_obs.default_colormap, map_obs.cmap_choice)
-    z_plot = lift(z_display, map_obs.z)
-    hm = heatmap!(ax_map, map_lon, map_lat, z_plot;
+    z_plot = lift((z, s) -> explorer_core.to_display_order(z, s[1]), map_obs.z, frame_state)   # follows the column order, so a new centre redraws it in place
+    hm = heatmap!(ax_map, map_lon_obs, map_lat, z_plot;
         colorrange = map_obs.colorrange, colormap = cmap, nan_color = :gray80)
     explorer_makie.add_geo_frame!(ax_map)   # ticks (45° / 10°, labels wrapped to -180...180) and grid lines at the ticks
     # Contour overlays: one fixed-colour line plot each (never swapped), fed by observables. The data starts as an
     # all-NaN grid and the plots start hidden; they are filled only when a level is entered.
-    ov = explorer_makie.add_contour_overlays!(ax_map, map_lon, map_lat, ((:anom, ANOM_CONTOUR_COLOR), (:sst, SST_CONTOUR_COLOR)))
+    ov = explorer_makie.add_contour_overlays!(ax_map, map_lon_obs, map_lat, ((:anom, ANOM_CONTOUR_COLOR), (:sst, SST_CONTOUR_COLOR)))
     # Controls: one compact column in the top right cell, in seven groups stacked as rows (Map, Series, Selection,
     # Analysis / overlays, Export, Details, Activity), each a small header bar and then (label | widget) lines. The vertical day slider sits at the
     # right edge of the time series (bottom left). Everything lives in the figure (no Pluto @bind), so using a control
@@ -142,6 +147,21 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
         options = [:default, :viridis, :inferno, :magma, :plasma, :turbo, :thermal, :balance, :curl, :RdBu])
     on(cmap_menu.selection) do s
         map_obs.cmap_choice[] = s isa Pair ? last(s) : s   # plain names; unwrap a pair just in case
+    end
+    # Centre of the map: the longitude (degE) in the middle of the 360 degrees shown, typed like the date range or the location: a value, then Enter or Go.
+    # Empty = the default. The text is always the wrapped value (-160, 20, 180), whatever was typed. Changing it is `set_centre!` (below), which moves
+    # everything drawn on the map.
+    Label(g_map[4, 1], "Centre:"; fontsize = fs, halign = :right)
+    centre_text(c) = _num_frame(explorer_core.wrap180(c))
+    centre_box = Textbox(g_map[4, 2]; width = 110, height = 18, fontsize = fs, textpadding = (6, 6, 4, 4), placeholder = "longitude °E",
+        stored_string = centre_text(centre), displayed_string = centre_text(centre))
+    centre_go_btn = Makie.Button(g_map[4, 3]; label = "Go", fontsize = fs, height = hgt, width = 26, padding = (2, 2, 2, 2))
+    syncing_centre = Ref(false)
+    function set_centre_text!(c)    # stored and displayed must match (else the text is drawn in the placeholder grey)
+        syncing_centre[] = true
+        centre_box.displayed_string[] = centre_text(c)
+        centre_box.stored_string[] = centre_text(c)
+        syncing_centre[] = false
     end
 
     # Two day observables. `day_live` (the day under the handle) follows the slider while it is dragged (date label and time-series date rule,
@@ -238,7 +258,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     end
     onany(update_overlays!, map_loaded, anom_level, sst_level)
     cbar = Colorbar(top[1, 2], hm; label = map_obs.units, size = 12)   # 25% narrower than the default 16
-    limits!(ax_map, frame_w, frame_e, -90, 90)
+    limits!(ax_map, frame_edges()..., -90, 90)
     # The plain wheel must not zoom: zoom needs Ctrl or Cmd (right-click without moving resets the map view).
     zoom_keys = Makie.Keyboard.left_control | Makie.Keyboard.right_control | Makie.Keyboard.left_super | Makie.Keyboard.right_super
     ax_map.zoombutton = zoom_keys
@@ -465,10 +485,10 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
         src = map_used[] === :zarr ? "Zarr store" : map_used[] === :files ? "NetCDF files" : ""
         provenance[] = explorer_core.provenance_text(; mode = string(oisst_source.mode), map_variable = sh.variable, map_source = src,
             map_date = sh.date, series = ser, series_shown = series_kind[] === :none ? nothing : series_shown[],
-            version = isempty(clim_version) ? "" : "Climatology.jl v" * clim_version, centre = centre)
+            version = isempty(clim_version) ? "" : "Climatology.jl v" * clim_version, centre = centre_obs[])
         return nothing
     end
-    onany(update_provenance!, map_shown, series_shown, map_used)   # series_kind is set before series_shown on every series refresh
+    onany(update_provenance!, map_shown, series_shown, map_used, centre_obs)   # series_kind is set before series_shown on every series refresh
     # Fit both axes to the plotted (windowed) data and apply the date range on x. Used after every data or
     # display change and by a right-click on the series panel.
     function reset_series_view!()
@@ -602,7 +622,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     # Point selection and polygon drawing (explorer_makie.jl): the buttons, the ring and polygon plots and the left-click
     # handling live there; the notebook only says what Accept does and reacts to a proposed point. Outside a mode a
     # map click does nothing. Clicks and vertices are in display longitude (centre - 180 ... centre + 180); a polygon may cross 0°E, not the edge of the map.
-    tools = explorer_makie.add_selection_tools!(fig, ax_map, g_sel; status = map_status, fs = fs, hgt = hgt, centre = centre,
+    tools = explorer_makie.add_selection_tools!(fig, ax_map, g_sel; status = map_status, fs = fs, hgt = hgt, centre = centre_obs,
         on_accept = (lon, lat) -> select_at!(lon, lat))
     pending_xy = tools.pending_xy
     explorer_makie.log_polygon_events!(tools.poly_closed, tools.poly_verts, log_activity!)   # "Polygon closed: N vertices" / "Polygon reopened or cleared"; only a change of `closed` logs
@@ -614,20 +634,20 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     function poly_mask_for(v)               # the mask of the polygon `v`, computed again only when the vertices changed
         mc = poly_mask_cache[]
         if mc === nothing || mc[1] != v
-            poly_mask_cache[] = (copy(v), explorer_core.polygon_mask(map_lon, map_lat, v))   # display order, like map_lon
+            poly_mask_cache[] = (copy(v), explorer_core.polygon_mask(map_lon(), map_lat, v))   # display order, like map_lon()
         end
         return poly_mask_cache[][2]
     end
     function update_poly_stat!(_...)
         v, c, sh = tools.poly_verts[], tools.poly_closed[], map_shown[]
-        ck = explorer_core.polygon_check(v, c; centre)
+        ck = explorer_core.polygon_check(v, c; centre = centre_obs[])
         st = if ck !== :ok
             (status = ck, mean = NaN, n_valid = 0, n_inside = 0)
         else
-            explorer_core.polygon_stat(v, c, map_lon, map_lat, z_display(map_obs.z[]); mask = poly_mask_for(v), centre)
+            explorer_core.polygon_stat(v, c, map_lon(), map_lat, z_display(map_obs.z[]); mask = poly_mask_for(v), centre = centre_obs[])
         end
         fname = isempty(sh.variable) ? "" : explorer_core.quantity_name(sh.variable)
-        poly_stat_text[] = explorer_core.polygon_stat_text(st, sh.date === nothing ? "no map yet" : sh.date, fname, map_obs.units[]; centre,
+        poly_stat_text[] = explorer_core.polygon_stat_text(st, sh.date === nothing ? "no map yet" : sh.date, fname, map_obs.units[]; centre = centre_obs[],
             signed = sh.variable != "sst")
         return nothing
     end
@@ -645,17 +665,17 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
             notice!(:refusal, "Polygon series: a read is already running.")
             return nothing
         end
-        v = copy(tools.poly_verts[]); ck = explorer_core.polygon_check(v, tools.poly_closed[]; centre)   # the polygon as it is now
+        v = copy(tools.poly_verts[]); ck = explorer_core.polygon_check(v, tools.poly_closed[]; centre = centre_obs[])   # the polygon as it is now
         if ck !== :ok
-            notice!(:refusal, "Polygon series: " * explorer_core.polygon_reason(ck; centre) * ".")
+            notice!(:refusal, "Polygon series: " * explorer_core.polygon_reason(ck; centre = centre_obs[]) * ".")
             return nothing
         end
         mask_disp = poly_mask_for(v)
-        if explorer_core.mask_spans(mask_disp, map_lon, explorer_core.data_to_display(0.0; centre))   # the Zarr read takes one block of longitudes, and 0°E is where the data order breaks
+        if explorer_core.mask_spans(mask_disp, map_lon(), explorer_core.data_to_display(0.0; centre = centre_obs[]))   # the Zarr read takes one block of longitudes, and 0°E is where the data order breaks
             notice!(:refusal, "Polygon series: a polygon across 0°E is not supported yet (the polygon mean on the map works); draw it on one side of 0°E.")
             return nothing
         end
-        mask = explorer_core.from_display_order(mask_disp, map_perm)   # data order, as the adapter and the store expect
+        mask = explorer_core.from_display_order(mask_disp, map_perm())   # data order, as the adapter and the store expect
         chk = oisst_adapter.mod.region_series_check(oisst_adapter.data, mask)
         if !chk.ok
             notice!(:refusal, chk.message)
@@ -794,8 +814,8 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
         selection_info[] = (requested = last_req[], cell_centre = isempty(r.box) ? r.xy : nothing)
         region_info[] = nothing
         series_tag[] = r.ok ? explorer_core.export_slug(isempty(r.box) ? "native" : "box", "$(round(r.xy[1]; digits = 3))E", "$(round(r.xy[2]; digits = 3))N") : ""
-        req_xy[] = Point2f(explorer_core.data_to_display(r.xy[1]; centre), r.xy[2])   # marker and location box follow the selected cell (display longitude)
-        box_xy[] = Point2f.(explorer_core.display_path(r.box; centre))
+        req_xy[] = Point2f(explorer_core.data_to_display(r.xy[1]; centre = centre_obs[]), r.xy[2])   # marker and location box follow the selected cell (display longitude)
+        box_xy[] = Point2f.(explorer_core.display_path(r.box; centre = centre_obs[]))
         set_loc_text!(r.xy...)
         if r.ok
             series_where[] = r.place   # before raw_series, which composes the title and the Details text from it
@@ -817,7 +837,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
         if r.ok
             series_ref[] = "the polygon mean's own"
             series_kind[] = :polygon
-            region_info[] = (; r.region..., verts = region_verts)
+            region_info[] = (; r.region..., verts = [Point2f(explorer_core.data_to_display(p[1]; centre = centre_obs[]), p[2]) for p in region_verts])   # the frame of the map now (a read can end after a re-centre)
             g = r.region; rd(x) = round(x; digits = 1)
             series_tag[] = explorer_core.export_slug("polygon", "$(g.cells)cells", "$(rd(g.lon[1]))to$(rd(g.lon[2]))E", "$(rd(g.lat[1]))to$(rd(g.lat[2]))N")
             series_where[] = r.place
@@ -868,6 +888,52 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     on(pending_xy) do pend
         isempty(pend) ? set_loc_text!(req_xy[][1], req_xy[][2]) : set_loc_text!(pend[1][1], pend[1][2])
     end
+    # Re-centre the map (the Centre box, or a call). Everything drawn in the display frame follows, in place and without reading any data:
+    # the heatmap and the contour fields (a new column order), the marker, the cell box and a pending proposal (the same place, in the new frame), and the
+    # verts the polygon series was made with. A polygon moves with the map unless the new edge of the map (the seam) would cut it: then it is cleared
+    # and the Activity says so. The view is reset to the whole window (a zoom in the old frame means nothing in the new one).
+    function set_centre!(c)
+        c = Float64(c)
+        (isfinite(c) && c != centre_obs[]) || return nothing
+        old_perm = map_perm()
+        pstatus, shift = explorer_core.reframe_polygon([v[1] for v in tools.poly_verts[]], c)
+        centre_obs[] = c
+        frame_state[] = explorer_core.display_order(data_lon; centre = c)   # the heatmap and its longitudes follow this
+        new_perm = map_perm()
+        poly_mask_cache[] = nothing                                          # the mask is in display order
+        explorer_makie.reorder_overlays!(overlay_fields, ov, z -> explorer_core.to_display_order(explorer_core.from_display_order(z, old_perm), new_perm))
+        req_xy[] = Point2f(explorer_core.data_to_display(req_xy[][1]; centre = c), req_xy[][2])
+        isempty(box_xy[]) || (box_xy[] = Point2f.(explorer_core.display_path(box_xy[]; centre = c)))
+        isempty(pending_xy[]) || (pending_xy[] = [Point2f(explorer_core.data_to_display(p[1]; centre = c), p[2]) for p in pending_xy[]])
+        ri = region_info[]
+        ri === nothing || (region_info[] = merge(ri, (verts = [Point2f(explorer_core.data_to_display(p[1]; centre = c), p[2]) for p in ri.verts],)))
+        if pstatus === :straddles
+            tools.poly_closed[] = false; tools.poly_verts[] = Point2f[]; tools.poly_note[] = ""
+            notice!(:warning, "Polygon cleared: the new edge of the map, " * explorer_core.lon_label(explorer_core.frame_east(c)) * ", would cut it.")
+        elseif pstatus === :shift && shift != 0
+            tools.poly_verts[] = [Point2f(v[1] + shift, v[2]) for v in tools.poly_verts[]]
+        end
+        update_poly_stat!()
+        limits!(ax_map, frame_edges()..., -90, 90)
+        log_activity!(:info, "Map centred on " * explorer_core.centre_label(c) * "; view reset")
+        set_centre_text!(c)
+        return nothing
+    end
+    function apply_centre!(txt)       # the text of the box: a longitude, or empty for the default; a bad text changes nothing and says why
+        r = explorer_core.parse_centre(txt)
+        if r.kind === :ok
+            set_centre!(r.centre)
+            set_centre_text!(centre_obs[])   # the same centre typed another way (200 for -160): the box shows the value in use
+        else
+            notice!(:warning, r.message)
+            set_centre_text!(centre_obs[])
+        end
+        return nothing
+    end
+    on(_ -> apply_centre!(centre_box.displayed_string[]), centre_go_btn.clicks)
+    on(centre_box.stored_string) do txt
+        (syncing_centre[] || txt === nothing) || apply_centre!(txt)
+    end
     right_down = Ref{Any}(nothing)
     # Right-click without moving resets the view of the map or of the series (left clicks: see the selection tools).
     on(Makie.events(fig).mousebutton, priority = 2) do event
@@ -879,7 +945,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
             d = right_down[]; right_down[] = nothing
             if d !== nothing && sum(abs2, Makie.events(fig).mouseposition[] .- d[2]) < 9
                 if d[1] === :map
-                    limits!(ax_map, frame_w, frame_e, -90, 90)   # reset the view to the full globe
+                    limits!(ax_map, frame_edges()..., -90, 90)   # reset the view to the full globe
                 else
                     reset_series_view!()               # fit the plotted series again (inside the date range, if set)
                 end
@@ -941,7 +1007,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
                           provenance = provenance[])),
             series = series, map = map,
             selection = sel === nothing ? nothing : (requested = sel.requested, cell_centre = sel.cell_centre),
-            polygon = (verts = pt.(v), closed = tools.poly_closed[], frame = "display longitude, $(_num_frame(frame_w)) to $(_num_frame(frame_e)) degE, centre $(_num_frame(centre)) (map lon is the data longitude, 0 to 360 degE)"),
+            polygon = (verts = pt.(v), closed = tools.poly_closed[], frame = "display longitude, $(_num_frame(frame_edges()[1])) to $(_num_frame(frame_edges()[2])) degE, centre $(_num_frame(centre_obs[])) (map lon is the data longitude, 0 to 360 degE)"),
             cursor = (day_commit = oisst_days.dates[day_commit[]], day_live = day_live[] isa Integer ? oisst_days.dates[day_live[]] : nothing),
             display = (view_range = view_range[], nday = nday[], series_mode = series_mode[], series_shown = series_shown[],
                        classify = classify[], extremes_on = extremes_on.active[], map_variable = sel_variable[],
@@ -999,7 +1065,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     export_png = (run = run_export, map_name = export_map_name, series_name = export_series_name, data_name = export_data_name,
                   dashboard_name = export_dashboard_name, snapshot = data_snapshot, buttons = export_btns, status = map_status,
                   activity = activity, log = log_activity!)
-    handles = (; centre, day_slider, day_commit, day_live, next_btn, prev_btn, var_menu, cmap_menu, map_menu, series_menu, mode_menu, nday_menu, class_menu, range_box, loc_box, go_btn, extremes_on, anom_level_box, sst_level_box, group_btns, open_group, tools, poly_series_btn, poly_series_busy, export_btns, load_day!, select_at!, go_to_location!, apply_range!, apply_point_series!, apply_region_series!, refresh_series!, update_details!, run_export, log_activity!, notice!, map_shown, map_used, map_source, map_sources, sel_variable, map_status, map_loaded, refusal, clamping, activity, activity_lines_obs, series_source, series_mode, nday, classify, raw_series, series_shown, series_kind, series_title, series_insert_obs, series_desc, series_where, series_tag, details_text, details_win, activity_win, view_range, anom_level, sst_level, ov, poly_stat_text, select_epoch, cursor_text, last_export, provenance, zarr_cov, req_xy, box_xy, controls, ax_ts, ax_sst, ax_pdf2, cbar, hm, cmap, series_pts, sst_pts, series_col, pdf1, pdf2, density_two)
+    handles = (; centre = centre_obs, centre_box, centre_go_btn, set_centre!, apply_centre!, day_slider, day_commit, day_live, next_btn, prev_btn, var_menu, cmap_menu, map_menu, series_menu, mode_menu, nday_menu, class_menu, range_box, loc_box, go_btn, extremes_on, anom_level_box, sst_level_box, group_btns, open_group, tools, poly_series_btn, poly_series_busy, export_btns, load_day!, select_at!, go_to_location!, apply_range!, apply_point_series!, apply_region_series!, refresh_series!, update_details!, run_export, log_activity!, notice!, map_shown, map_used, map_source, map_sources, sel_variable, map_status, map_loaded, refusal, clamping, activity, activity_lines_obs, series_source, series_mode, nday, classify, raw_series, series_shown, series_kind, series_title, series_insert_obs, series_desc, series_where, series_tag, details_text, details_win, activity_win, view_range, anom_level, sst_level, ov, poly_stat_text, select_epoch, cursor_text, last_export, provenance, zarr_cov, req_xy, box_xy, controls, ax_ts, ax_sst, ax_pdf2, cbar, hm, cmap, series_pts, sst_pts, series_col, pdf1, pdf2, density_two)
     return (; fig, ax_map, map_obs, save_clean, export_png, ax_pdf, handles)
 end
 

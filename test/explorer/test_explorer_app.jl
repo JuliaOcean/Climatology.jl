@@ -16,7 +16,7 @@ using .AppFixtures
 
 # The handles the tests below read (every `h.<name>`). Pinned by name, so adding a handle to the figure does not break the suite; removing or renaming one does.
 # (It used to be `length(h) == 86`.)
-const HANDLE_NAMES = (:activity, :anom_level, :anom_level_box, :apply_range!, :ax_sst, :ax_ts, :box_xy, :clamping, :class_menu, :classify, :controls, :cursor_text, :day_live, :day_slider, :density_two, :details_text, :extremes_on, :go_btn, :group_btns, :last_export, :loc_box, :map_loaded, :map_shown, :map_source, :map_sources, :map_status, :map_used, :mode_menu, :nday, :nday_menu, :notice!, :open_group, :ov, :pdf1, :pdf2, :poly_series_btn, :poly_series_busy, :poly_stat_text, :range_box, :raw_series, :refusal, :req_xy, :sel_variable, :select_at!, :select_epoch, :series_col, :series_desc, :series_insert_obs, :series_kind, :series_menu, :series_mode, :series_pts, :series_shown, :series_source, :series_tag, :series_title, :series_where, :sst_level, :sst_level_box, :sst_pts, :tools, :var_menu, :view_range, :zarr_cov)
+const HANDLE_NAMES = (:activity, :anom_level, :anom_level_box, :apply_range!, :ax_sst, :ax_ts, :box_xy, :clamping, :centre, :centre_box, :centre_go_btn, :set_centre!, :apply_centre!, :class_menu, :classify, :controls, :cursor_text, :day_live, :day_slider, :density_two, :details_text, :extremes_on, :go_btn, :group_btns, :last_export, :loc_box, :map_loaded, :map_shown, :map_source, :map_sources, :map_status, :map_used, :mode_menu, :nday, :nday_menu, :notice!, :open_group, :ov, :pdf1, :pdf2, :poly_series_btn, :poly_series_busy, :poly_stat_text, :range_box, :raw_series, :refusal, :req_xy, :sel_variable, :select_at!, :select_epoch, :series_col, :series_desc, :series_insert_obs, :series_kind, :series_menu, :series_mode, :series_pts, :series_shown, :series_source, :series_tag, :series_title, :series_where, :sst_level, :sst_level_box, :sst_pts, :tools, :var_menu, :view_range, :zarr_cov)
 
 # The geometry in these tests (clicks, polygon vertices, display longitudes such as 150 or 205) was written for the map centred on 20 degE
 # (-160...200). They build with centre = 20 unless a test says otherwise; the default centre (-160) and 180 have their own testsets at the end.
@@ -777,7 +777,7 @@ end
     for (c, label) in ((DEF, "default"), (20.0, "20"), (180.0, "180"))
         app = c == 20.0 ? build() : c == DEF ? build_explorer(; app_kwargs()..., jld2 = Climatology.JLD2) : build(centre = c); h = app.handles
         w, e = ExplorerCore.frame_west(c), ExplorerCore.frame_east(c)
-        @test h.centre == c
+        @test h.centre[] == c && h.centre_box.displayed_string[] == string(Int(ExplorerCore.wrap180(c))) && h.centre_box.stored_string[] == h.centre_box.displayed_string[]
         fl = app.ax_map.finallimits[]; @test fl.origin[1] ≈ w && fl.origin[1] + fl.widths[1] ≈ e && fl.origin[2] ≈ -90 && fl.widths[2] ≈ 180   # the view is the whole window
         @test h.req_xy[] == Point2f(ExplorerCore.data_to_display(205.125; centre = c), 25.125)                 # the startup marker, in the frame
         @test occursin("Map centred on $(ExplorerCore.lon_label(c)), edge at $(ExplorerCore.lon_label(e))", h.details_text[])
@@ -795,4 +795,141 @@ end
         stat = only(filter(b -> b isa Makie.Label && occursin("no crossing of the", b.text[]), app.fig.content))
         @test occursin("no crossing of the $(ExplorerCore.edge_label(c)) edge", stat.text[])
     end
+end
+
+# The plotted columns of the heatmap: its x (Makie keeps the cell edges, 1441 values: the centres are their midpoints) and its matrix.
+heat(h) = ((e = h.hm[1][]; (e[1:end-1] .+ e[2:end]) ./ 2), h.hm[3][])
+lon_grid() = collect(range(0.125, 359.875; length = 1440))
+
+@testset "set_centre!: the live centre" begin
+    E = ExplorerCore
+    reset_reads!(); app = build(); h = app.handles                               # built on 20
+    @test h.centre[] == 20.0 && h.centre_box.displayed_string[] == "20" && h.centre_box.stored_string[] == "20" && h.centre_box.placeholder[] == "longitude °E"
+    @test E.centre_label(-160.0) == "160°W (edge 20°E)" && E.centre_label(180.0) == "180° (edge 0°)" && E.centre_label(0.0) == "0° (edge 180°)"
+    @test build(centre = 100.0).handles.centre_box.displayed_string[] == "100" && build(centre = 200.0).handles.centre_box.displayed_string[] == "-160"   # the text is the wrapped value
+    day!(h, 3); h.anom_level[] = 1.0; h.sst_level[] = 12.0
+    z0 = copy(app.map_obs.z[]); ov1 = copy(h.ov[1].z[]); ov2 = copy(h.ov[2].z[])
+    @test heat(h)[2] == E.to_display_order(z0, E.display_order(lon_grid(); centre = 20.0)[1])      # centre 20: the columns from 200.125
+    h.select_at!(205.3, 25.2); xy0 = h.req_xy[]
+    reads0 = (zarr_reads(), file_reads())
+    n0 = length(h.activity[]); nax = length(filter(c -> c isa Axis, app.fig.content)); nplots = length(app.ax_map.scene.plots)
+    limits!(app.ax_map, 100, 150, 0, 40)                                              # a zoom: reset by the change
+    typed(h, txt) = (h.centre_box.displayed_string[] = txt; h.centre_box.stored_string[] = txt)              # what typing a value and pressing Enter does
+    typed(h, "-160")                                                                   # the default
+    @test h.centre[] == -160.0
+    fl = app.ax_map.finallimits[]; @test fl.origin[1] ≈ -340 && fl.origin[1] + fl.widths[1] ≈ 20 && fl.origin[2] ≈ -90 && fl.widths[2] ≈ 180
+    perm, lon = E.display_order(lon_grid(); centre = -160.0)
+    @test heat(h)[1] ≈ lon && heat(h)[2] == z0[perm, :]                                # the heatmap has the new columns and longitudes, in place
+    @test app.map_obs.z[] == z0                                                        # the data are untouched
+    @test h.ov[1].z[] == ov1[perm, :] && h.ov[2].z[] == ov2[perm, :]                   # the contour fields follow, the same day and data
+    @test h.req_xy[] == Point2f(E.data_to_display(205.375; centre = -160.0), 25.125) && h.req_xy[] == xy0   # 205.3 is in the cell centred on 205.375, inside both windows: the marker stays
+    @test h.loc_box.displayed_string[] == "-154.625, 25.125"                           # the box is wrapped to -180...180, whatever the frame
+    @test (zarr_reads(), file_reads()) == reads0                                      # nothing was read again
+    @test occursin("Map centred on 160°W, edge at 20°E", h.details_text[]) && occursin("Map centred on 160°W", h.provenance[])
+    @test h.activity[][1].severity === :info && h.activity[][1].message == "Map centred on 160°W (edge 20°E); view reset" && length(h.activity[]) == n0 + 1
+    @test length(filter(c -> c isa Axis, app.fig.content)) == nax && length(app.ax_map.scene.plots) == nplots      # nothing was rebuilt
+    stat = only(filter(b -> b isa Makie.Label && occursin("no crossing of the", b.text[]), app.fig.content))
+    @test occursin("no crossing of the 20°E edge", stat.text[])
+    # a new day after the change: the map and the contours come in the new order
+    day!(h, 4); @test heat(h)[2] == app.map_obs.z[][perm, :] && h.ov[1].z[] == E.to_display_order(h.ov[1].z[][sortperm(perm), :], perm)
+    # centre 180 (0...360): the display order is the data order
+    typed(h, "180")
+    @test h.centre[] == 180.0 && heat(h)[2] == app.map_obs.z[] && heat(h)[1] ≈ lon_grid()
+    fl = app.ax_map.finallimits[]; @test fl.origin[1] ≈ 0 && fl.origin[1] + fl.widths[1] ≈ 360
+    @test h.req_xy[][1] ≈ 205.375
+    # the same centre again does nothing
+    na = length(h.activity[]); typed(h, "180"); h.set_centre!(180.0); h.centre_go_btn.clicks[] += 1; @test length(h.activity[]) == na
+    # a place that is in a different position in the two frames: the marker moves by 360 degrees, the Location box does not change
+    h.set_centre!(20.0); h.select_at!(100.3, 40.2); @test h.req_xy[] == Point2f(100.375, 40.125) && h.loc_box.displayed_string[] == "100.375, 40.125"
+    h.set_centre!(-160.0); @test h.req_xy[] == Point2f(-259.625, 40.125) && h.loc_box.displayed_string[] == "100.375, 40.125"
+    # the menu follows a call
+    h.set_centre!(0.0); @test h.centre_box.displayed_string[] == "0" && h.centre_box.stored_string[] == "0" && h.centre[] == 0.0 && h.req_xy[] == Point2f(100.375, 40.125)
+end
+
+@testset "the Centre box: type a value, Enter or Go; the same rules as the date range and the location" begin
+    E = ExplorerCore
+    reset_reads!(); app = build(); h = app.handles                                       # built on 20
+    typed(txt) = (h.centre_box.displayed_string[] = txt; h.centre_box.stored_string[] = txt)
+    shown() = (h.centre[], h.centre_box.displayed_string[], h.centre_box.stored_string[])
+    @test shown() == (20.0, "20", "20")
+    n0 = length(h.activity[])
+    # Enter (the stored string changes) applies; the box shows the value in use
+    typed("100"); @test shown() == (100.0, "100", "100") && h.activity[][1].message == "Map centred on 100°E (edge 80°W); view reset" && length(h.activity[]) == n0 + 1
+    # a hemisphere letter and a degree sign
+    typed("160W"); @test shown() == (-160.0, "-160", "-160")
+    typed("20°E"); @test shown() == (20.0, "20", "20")
+    # another way to say the same map: wrapped, and the figure follows the wrapped value
+    typed("380"); @test shown() == (20.0, "20", "20")                                   # 380 is 20: no change
+    typed("200"); @test shown() == (-160.0, "-160", "-160")
+    # Go applies what is displayed, without Enter: type (displayed only), then click Go
+    h.centre_box.displayed_string[] = "180"; @test h.centre[] == -160.0                     # typing alone changes nothing
+    h.centre_go_btn.clicks[] += 1; @test shown() == (180.0, "180", "180")
+    # empty means the default
+    typed(""); @test shown() == (-160.0, "-160", "-160")
+    h.centre_box.displayed_string[] = "0"; h.centre_go_btn.clicks[] += 1; h.centre_box.displayed_string[] = ""; h.centre_go_btn.clicks[] += 1; @test h.centre[] == -160.0
+    # a bad text changes nothing, says why in the status line and the Activity, and the box goes back to the value in use
+    na = length(h.activity[])
+    for bad in ("abc", "20 40", "20N", "1e3")
+        typed(bad)
+        @test shown() == (-160.0, "-160", "-160")
+        @test h.activity[][1].severity === :warning && startswith(h.activity[][1].message, "Centre must be one longitude in degrees east") && h.map_status[] == h.activity[][1].message
+        @test occursin("(got \"$bad\")", h.activity[][1].message)
+    end
+    @test length(h.activity[]) == na + 4                                                  # one warning each, nothing else
+    # the same centre again: nothing logged (the date range and the location do not log a repeat either)
+    nb = length(h.activity[]); typed("-160"); h.centre_go_btn.clicks[] += 1; @test length(h.activity[]) == nb
+    # applying changes what set_centre! changes: the heatmap follows the typed value
+    typed("100")
+    perm, lon = E.display_order(lon_grid(); centre = 100.0); @test heat(h)[1] ≈ lon && heat(h)[2] == app.map_obs.z[][perm, :]
+    @test app.ax_map.finallimits[].origin[1] ≈ -80 && app.ax_map.finallimits[].widths[1] ≈ 360
+    # the box lies in the Map group (hidden with it) and inside the figure
+    @test h.centre_box.blockscene.visible[] == false && h.centre_go_btn.blockscene.visible[] == false         # the Selection group is open at the start
+    h.open_group[] = 1; sleep(0.3)
+    @test h.centre_box.blockscene.visible[] && h.centre_go_btn.blockscene.visible[]
+    bb = h.centre_box.layoutobservables.computedbbox[]; gb = h.centre_go_btn.layoutobservables.computedbbox[]
+    @test bb.widths[1] > 50 && gb.widths[1] > 15 && bb.origin[1] + bb.widths[1] <= gb.origin[1] + 1 && gb.origin[1] + gb.widths[1] <= size(app.fig.scene)[1]
+    h.open_group[] = 3
+end
+
+@testset "set_centre!: polygon, proposal and polygon series" begin
+    E = ExplorerCore
+    reset_reads!(); app = build(); h = app.handles                                     # centre 20: -160...200
+    day!(h, 3)
+    # the same cells before and after: the polygon moves with the map
+    close_poly!(h, Point2f[(150, 20), (160, 20), (160, 30)])
+    @test occursin("cells valid", h.poly_stat_text[]); m20 = h.poly_stat_text[]
+    h.set_centre!(180.0); @test h.tools.poly_closed[] && h.tools.poly_verts[] == Point2f[(150, 20), (160, 20), (160, 30)] && h.poly_stat_text[] == m20
+    h.set_centre!(-160.0)                                                              # window -340...20: 150...160 is -210...-200
+    @test h.tools.poly_closed[] && h.tools.poly_verts[] == Point2f[(-210, 20), (-200, 20), (-200, 30)] && h.poly_stat_text[] == m20
+    h.set_centre!(20.0); @test h.tools.poly_verts[] == Point2f[(150, 20), (160, 20), (160, 30)]      # and back
+    # across Greenwich: still one piece for the centres whose seam is elsewhere
+    close_poly!(h, Point2f[(-10, 0), (10, 0), (10, 10), (-10, 10)]); mg = h.poly_stat_text[]; @test occursin("3200 of 3200 cells valid", mg)
+    h.set_centre!(-160.0); @test h.tools.poly_verts[] == Point2f[(-10, 0), (10, 0), (10, 10), (-10, 10)] && h.poly_stat_text[] == mg
+    h.set_centre!(20.0)
+    # a polygon the new edge would cut is cleared, with a warning in the Activity and the status line
+    close_poly!(h, Point2f[(10, 0), (30, 0), (30, 10), (10, 10)])                      # 10...30 degE: the edge of centre -160 is 20 degE
+    n0 = length(h.activity[]); h.set_centre!(-160.0)
+    @test isempty(h.tools.poly_verts[]) && !h.tools.poly_closed[] && occursin("no polygon", h.poly_stat_text[])
+    @test h.activity[][2].severity === :warning && h.activity[][2].message == "Polygon cleared: the new edge of the map, 20°E, would cut it." && h.map_status[] == h.activity[][2].message
+    @test h.activity[][1].message == "Map centred on 160°W (edge 20°E); view reset" && h.activity[][3].message == "Polygon reopened or cleared" && length(h.activity[]) == n0 + 3   # the clearing is logged by the polygon events, then the warning, then the change
+    # no polygon: no warning
+    n1 = length(h.activity[]); h.set_centre!(180.0); @test length(h.activity[]) == n1 + 1 && h.activity[][1].severity === :info
+    # a pending proposal in point mode moves with the map (the same place), and the Location box shows it wrapped
+    h.set_centre!(20.0)
+    h.tools.mode[] = :point; h.tools.pending_xy[] = [Point2f(190.0, 10.0)]
+    h.set_centre!(180.0); @test h.tools.pending_xy[] == [Point2f(190.0, 10.0)] && h.loc_box.displayed_string[] == "-170.0, 10.0"   # 190 is inside 0...360 and inside -160...200: it stays
+    h.set_centre!(-160.0); @test h.tools.pending_xy[] == [Point2f(-170.0, 10.0)] && h.loc_box.displayed_string[] == "-170.0, 10.0"  # window -340...20: the same place, 360 to the left
+    h.set_centre!(20.0); @test h.tools.pending_xy[] == [Point2f(190.0, 10.0)]
+    h.tools.mode[] = :none; h.tools.pending_xy[] = Point2f[]
+    # a polygon series made on centre 20 keeps the vertices it was made with, in the frame of the map now
+    close_poly!(h, Point2f[(150, 20), (160, 20), (160, 30)]); h.poly_series_btn.clicks[] += 1
+    @test wait_for(() -> !h.poly_series_busy[] && h.series_kind[] === :polygon)
+    h.set_centre!(-160.0)
+    snap = app.export_png.snapshot()
+    @test snap["series"]["region"]["verts"] == Float64[-210 20; -200 20; -200 30]
+    @test occursin("centre -160", snap["polygon"]["frame"]) && occursin("-340 to 20", snap["polygon"]["frame"])
+    @test h.tools.poly_verts[] == Point2f[(-210, 20), (-200, 20), (-200, 30)]
+    # and the refusals use the frame of the moment: a vertex beyond the new edge
+    close_poly!(h, Point2f[(10, 20), (30, 20), (30, 30)])
+    @test startswith(h.poly_stat_text[], "Polygon mean: not computed.\nPoints beyond the map") && occursin("20°E edge", h.poly_stat_text[])
 end

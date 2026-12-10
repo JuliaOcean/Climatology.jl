@@ -17,7 +17,7 @@ module ExplorerCore
 
 using Dates
 
-export FRAME_CENTRE, FRAME_WEST, FRAME_EAST, frame_west, frame_east, edge_label, range_label, data_to_display, display_to_data, display_path, display_order, to_display_order,
+export FRAME_CENTRE, FRAME_WEST, FRAME_EAST, parse_centre, frame_west, frame_east, edge_label, range_label, centre_label, reframe_polygon, data_to_display, display_to_data, display_path, display_order, to_display_order,
        from_display_order, mask_spans, wrap180, lon_label, lat_label, lon_ticks, lat_ticks,
        resolve_range, PolyState, poly_add, poly_close, poly_undo, poly_clear, poly_text,
        point_in_polygon, polygon_simple, polygon_check, polygon_reason, polygon_mask, masked_mean, polygon_stat, polygon_stat_text,
@@ -114,6 +114,50 @@ function mask_spans(mask, lon_display, at = data_to_display(0.0))
 end
 
 _num(x; digits = 2) = (r = round(Float64(x); digits = digits); r == round(r) ? string(Int(round(r))) : string(r))
+
+"""
+    centre_label(centre) -> String
+
+The text for a centre (used in the Activity): the centre and where the edge of the map falls, e.g. `"160°W (edge 20°E)"`, `"180° (edge 0°)"`.
+"""
+centre_label(centre) = string(lon_label(centre), " (edge ", lon_label(frame_east(centre)), ")")
+
+"""
+    parse_centre(txt) -> (kind, centre, message)
+
+Interpret the text of the Centre box: a longitude in degrees east, as `-160`, `20`, `180.5`, or with a hemisphere letter and an optional degree sign
+(`160W`, `20°E`, `160 °W`). Empty text, `default` or `reset` mean the default centre (`FRAME_CENTRE`). The longitude is wrapped to `(-180, 180]` and rounded
+to 3 decimals (`200` becomes `-160`: the same map and the same edge, with display longitudes 360 apart), so a map always has one text. `kind` is `:ok`, or `:error` with `message` saying why
+(`centre` is `NaN`).
+"""
+function parse_centre(txt)
+    raw = lowercase(strip(string(txt)))
+    (isempty(raw) || raw in ("default", "reset")) && return (kind = :ok, centre = FRAME_CENTRE, message = "")   # judged before the degree signs go: "°" alone is not empty
+    t = replace(raw, "°" => "", "º" => "", "," => ".")
+    m = match(r"^([+-]?(?:\d+\.?\d*|\.\d+))\s*([ew]?)$", t)
+    bad = (kind = :error, centre = NaN,
+           message = "Centre must be one longitude in degrees east, e.g. -160, 20, 180, 160W or 20E, or empty for the default (got \"$(strip(string(txt)))\").")
+    m === nothing && return bad
+    x = tryparse(Float64, m[1])
+    (x === nothing || !isfinite(x)) && return bad
+    m[2] == "w" && (x = -x)
+    return (kind = :ok, centre = round(wrap180(x); digits = 3), message = "")
+end
+
+"""
+    reframe_polygon(xs, centre) -> (status, shift)
+
+What happens to a polygon whose vertices have the display longitudes `xs` (in the current frame, any range) when the map is re-centred
+on `centre`. `:empty`: no vertex. `:shift`: every vertex moves by the same multiple of 360 degrees, `shift`, so the polygon is still one
+piece in the new window (add `shift` to each longitude; `0` means they stay where they are). `:straddles`: the new edge of the map
+(the seam) cuts the polygon, so its vertices would end up on opposite sides of the window and the drawing could not be kept.
+"""
+function reframe_polygon(xs, centre)
+    isempty(xs) && return (:empty, 0.0)
+    sh = [data_to_display(x; centre) - Float64(x) for x in xs]
+    all(s -> abs(s - sh[1]) < 1e-3, sh) || return (:straddles, 0.0)
+    return (:shift, 360.0 * round(sh[1] / 360.0))      # a whole number of turns: remove the rounding of Float32 vertices
+end
 
 # Wording that names the edge of the map for a centre: "160°W" (the edge, wrapped) and "-160°…200°E" (the interval).
 edge_label(centre) = lon_label(frame_east(centre))

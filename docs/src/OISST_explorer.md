@@ -214,6 +214,10 @@ The reader only knows this layout (`sst_30x30x30.zarr`); the other layouts are n
 
 ## Limits
 
+- The *Centre* box in the Map group changes it while the figure is open: type a longitude in degrees east (`-160`, `20`, `180`, or `160W`, `20°E`) and press Enter or *Go*, as for *Dates* and *Location*;
+  an empty box is the default, a text that is not one longitude is refused and the box goes back to the value in use (the Activity says why). The box always shows the longitude in `(-180, 180]` (`200` becomes `-160`).
+  The map, the contour overlays, the marker and the proposed point move in place and nothing is read again; the view is reset to the whole map. A polygon moves with the map, unless the new edge of the map would cut it: then it is cleared and the
+  Activity says so (a polygon series already on screen is not affected).
 - The map shows 360° of longitude centred on `centre` (the keyword of `define_explorer` and `build_explorer`, in °E). The default, `-160`, shows -340° to 20°E, so the Pacific,
   the Indian Ocean and the Atlantic are in one piece and the edge of the map is the meridian 20°E, through Africa. `centre = 20` puts the edge at 160°W, in the Pacific; `centre = 180`
   shows 0° to 360° with the edge on Greenwich. Clicks, polygon vertices, the Location box and the labels are all in this frame (labels are wrapped to -180°…180°); the data and the file names keep 0°…360°E.

@@ -166,6 +166,38 @@ using Climatology.OISSTExplorer.ExplorerCore   # the package module (moved to sr
         @test occursin("20°E edge", polygon_stat_text((status = :outside_range, mean = NaN, n_valid = 0, n_inside = 0), "d", "f", "degC"))
     end
 
+    @testset "re-centring a polygon" begin
+        @test reframe_polygon(Float64[], -160.0) == (:empty, 0.0)
+        # centre 20 (-160...200) to -160 (-340...20): a polygon at 150...160 moves 360 to the left
+        @test reframe_polygon([150.0, 160.0, 160.0], -160.0) == (:shift, -360.0)
+        @test reframe_polygon([-10.0, 10.0, 10.0, -10.0], -160.0) == (:shift, 0.0)           # across Greenwich: unchanged
+        @test reframe_polygon([10.0, 30.0, 30.0, 10.0], -160.0)[1] === :straddles           # 10...30 crosses the new edge, 20 degE
+        @test reframe_polygon([-150.0, -100.0], 20.0) == (:shift, 0.0)                       # inside both windows
+        @test reframe_polygon([-170.0, -150.0], 20.0)[1] === :straddles                      # -170 is outside -160...200: it wraps to 190, -150 does not
+        @test reframe_polygon([-330.0, -320.0], 20.0) == (:shift, 360.0)                     # a polygon in the far west of -340...20 moves 360 to the right
+        @test reframe_polygon([Float64(Float32(100.375))], 180.0) == (:shift, 0.0)           # Float32 vertices: the shift is a whole number of turns
+        for c in (-160.0, 0.0, 20.0, 180.0), x in (-300.0, -200.0, -10.0, 0.0, 100.0, 190.0)   # a single vertex never straddles; it keeps its meridian
+            st, sh = reframe_polygon([x], c); @test st === :shift && sh % 360 == 0 && display_to_data(x + sh) ≈ display_to_data(x)
+        end
+        @test centre_label(-160.0) == "160°W (edge 20°E)" && centre_label(0.0) == "0° (edge 180°)" && centre_label(180.0) == "180° (edge 0°)"
+    end
+
+    @testset "the text of the Centre box" begin
+        ok(t) = (r = parse_centre(t); @test r.kind === :ok && r.message == ""; r.centre)
+        @test ok("-160") == -160.0 && ok("20") == 20.0 && ok("180") == 180.0 && ok("0") == 0.0 && ok("+20") == 20.0
+        @test ok("  20  ") == 20.0 && ok("20.5") == 20.5 && ok("20,5") == 20.5 && ok(".5") == 0.5 && ok("12.3456") == 12.346
+        @test ok("160W") == -160.0 && ok("160 w") == -160.0 && ok("20E") == 20.0 && ok("20°E") == 20.0 && ok("160 °W") == -160.0 && ok("0°") == 0.0
+        @test ok("200") == -160.0 && ok("-200") == 160.0 && ok("360") == 0.0 && ok("-180") == 180.0 && ok("540") == 180.0 && ok("720.5") == 0.5   # wrapped to (-180, 180]
+        @test ok("") == FRAME_CENTRE && ok("   ") == FRAME_CENTRE && ok("default") == FRAME_CENTRE && ok("Reset") == FRAME_CENTRE
+        for t in ("abc", "20 40", "1e3", "20N", "--5", "NaN", "Inf", "20E20", "°", "20 20E", "W", "e")
+            r = parse_centre(t); @test r.kind === :error && isnan(r.centre) && startswith(r.message, "Centre must be one longitude in degrees east")
+        end
+        @test occursin("(got \"20 40\")", parse_centre("20 40").message)
+        for c in (-160.0, 0.0, 20.0, 180.0, 12.5)                               # the text of a centre reads back as the same centre
+            @test parse_centre(string(c)).centre == c
+        end
+    end
+
     @testset "contour label" begin
         @test contour_xlabel(()) == "longitude"
         @test occursin("contours: anomaly 1.0 °C (black)", contour_xlabel((("anomaly", 1.0, :black, ""),)))

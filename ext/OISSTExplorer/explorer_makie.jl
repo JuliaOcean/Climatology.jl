@@ -7,7 +7,7 @@ using ..Makie
 using ..ExplorerCore   # the rules (modes, polygon); explorer_core.jl must be included before this file
 
 export blocks_of, block_visible, set_block_visible!, with_controls_hidden, save_dashboard, block_rect, save_cropped,
-       add_contour_overlays!, OverlayFields, update_overlay!, add_selection_tools!, in_container, add_geo_frame!, add_inset_text!, add_scroll_text!, log_polygon_events!
+       add_contour_overlays!, OverlayFields, update_overlay!, reorder_overlays!, add_selection_tools!, in_container, add_geo_frame!, add_inset_text!, add_scroll_text!, log_polygon_events!
 
 # A Label has its own `visible`; every other block only has `blockscene`.
 set_block_visible!(b, v) = b isa Makie.Label ? (b.visible[] = v) : (b.blockscene.visible[] = v)
@@ -225,7 +225,8 @@ end
 """
     add_contour_overlays!(ax, lon, lat, specs) -> Vector
 
-One fixed-colour contour plot per `(kind, color)` in `specs`, drawn on `ax` over the grid `lon` x `lat`. Each
+One fixed-colour contour plot per `(kind, color)` in `specs`, drawn on `ax` over the grid `lon` x `lat` (`lon` may be an Observable: the
+columns then follow it when the map is re-centred, see `reorder_overlays!`). Each
 overlay is a NamedTuple `(kind, z, levels, visible)` of Observables. The data starts as an all-NaN grid and the plot
 starts hidden; both change only through `update_overlay!`.
 
@@ -234,7 +235,7 @@ dark and on a light part of any colormap (a plain black or white line disappears
 """
 function add_contour_overlays!(ax, lon, lat, specs)
     return map(specs) do (kind, col)
-        o = (kind = kind, z = Observable(fill(NaN32, length(lon), length(lat))), levels = Observable([0.0f0]),
+        o = (kind = kind, z = Observable(fill(NaN32, length(Makie.to_value(lon)), length(lat))), levels = Observable([0.0f0]),
              visible = Observable(false))
         Makie.contour!(ax, lon, lat, o.z; levels = o.levels, color = (halo_color(col), 0.55), linewidth = 3.5, visible = o.visible,
                        inspectable = false)
@@ -259,6 +260,21 @@ struct OverlayFields
     maxfields::Int
 end
 OverlayFields(kinds; maxfields = 8) = OverlayFields(Dict{Any,Matrix{Float32}}(), Dict{Symbol,Any}(k => nothing for k in kinds), maxfields)
+
+"""
+    reorder_overlays!(of, overlays, f)
+
+Apply `f` to the field of every overlay (`overlays` from `add_contour_overlays!`) and empty the cache of `of`: the columns of the plotted
+fields change order when the map is re-centred. Which key each overlay shows is kept (it is the same day and source), so nothing is read again;
+the cached fields are in the old order and are dropped.
+"""
+function reorder_overlays!(of::OverlayFields, overlays, f)
+    empty!(of.cache)
+    for o in overlays
+        o.z[] = f(o.z[])
+    end
+    return of
+end
 
 """
     update_overlay!(of, o, level, info, key, fetch) -> Union{Nothing,Exception}
@@ -311,13 +327,15 @@ row heights.
 One mode is active at a time (`:none`, `:point`, `:polygon`; the rules are in ExplorerCore). A left click on the map
 does nothing outside a mode. In point mode a click only *proposes* a location (a ring on the map, `pending_xy`);
 Accept calls `on_accept(lon, lat)` and clears the proposal, or writes a hint to the Observable `status` when
-nothing is proposed. In polygon mode a click adds a vertex (map = display coordinates, `centre - 180 ... centre + 180` degE, see ExplorerCore's display frame).
+nothing is proposed. In polygon mode a click adds a vertex (map = display coordinates, `centre - 180 ... centre + 180` degE, see ExplorerCore's display frame;
+`centre` is a number or an Observable, so the tools follow a map that is re-centred).
 
 Returns `(mode, pending_xy, poly_verts, poly_closed, poly_note)`, all Observables. Reacting to a proposal (for
 instance showing it in a location box) is up to the caller: listen to `pending_xy`, where empty means "no
 proposal" (also after Accept or when the mode is left).
 """
 function add_selection_tools!(fig, ax, grid; status, on_accept, fs = 10, hgt = 18, centre = ExplorerCore.FRAME_CENTRE)
+    centre_obs = centre isa Makie.Observable ? centre : Observable(Float64(centre))   # the centre of the map: a number, or an Observable that can change
     mode = Observable(:none)
     pending_xy = Observable(Point2f[])
     poly_verts = Observable(Point2f[]); poly_closed = Observable(false); poly_note = Observable("")
@@ -344,7 +362,7 @@ function add_selection_tools!(fig, ax, grid; status, on_accept, fs = 10, hgt = 1
     poly_close_btn = btn(row_poly[1, 2], "Close", 46); poly_undo_btn = btn(row_poly[1, 3], "Undo", 46)
     poly_clear_btn = btn(row_poly[1, 4], "Clear", 46)
     Makie.colgap!(row_poly, 5)
-    note_text = lift((v, c, n) -> ExplorerCore.poly_text(ExplorerCore.PolyState(v, c, n); centre), poly_verts, poly_closed, poly_note)
+    note_text = lift((v, c, n, ce) -> ExplorerCore.poly_text(ExplorerCore.PolyState(v, c, n); centre = ce), poly_verts, poly_closed, poly_note, centre_obs)
     Makie.Label(grid[3, 1:3], note_text; fontsize = 9, halign = :left, justification = :left, tellwidth = false)
     # Modes: the buttons toggle; the active mode's button reads "Click map…" and is coloured
     on(_ -> (mode[] = ExplorerCore.toggle_mode(mode[], :polygon)), poly_btn.clicks)
@@ -378,7 +396,7 @@ function add_selection_tools!(fig, ax, grid; status, on_accept, fs = 10, hgt = 1
             if act === :add_vertex
                 poly_set!(ExplorerCore.poly_add(poly_state(), Point2f(p[1], p[2])))
             elseif act === :propose_point
-                lon, lat = ExplorerCore.propose_point(p; centre)
+                lon, lat = ExplorerCore.propose_point(p; centre = centre_obs[])
                 pending_xy[] = [Point2f(lon, lat)]
             end
         end
