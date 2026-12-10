@@ -17,7 +17,7 @@ module ExplorerCore
 
 using Dates
 
-export FRAME_CENTRE, FRAME_WEST, FRAME_EAST, parse_centre, frame_west, frame_east, edge_label, range_label, centre_label, reframe_polygon, data_to_display, display_to_data, display_path, display_order, to_display_order,
+export FRAME_CENTRE, FRAME_WEST, FRAME_EAST, parse_centre, PLAY_DEFAULT_TEXT, PLAY_MAX_FPS, PLAY_MAX_STEP, parse_play_speed, play_speed_text, play_next, MP4_MAX_FRAMES, video_days, frame_west, frame_east, edge_label, range_label, centre_label, reframe_polygon, data_to_display, display_to_data, display_path, display_order, to_display_order,
        from_display_order, mask_spans, wrap180, lon_label, lat_label, lon_ticks, lat_ticks,
        resolve_range, PolyState, poly_add, poly_close, poly_undo, poly_clear, poly_text,
        point_in_polygon, polygon_simple, polygon_check, polygon_reason, polygon_mask, masked_mean, polygon_stat, polygon_stat_text,
@@ -157,6 +157,79 @@ function reframe_polygon(xs, centre)
     sh = [data_to_display(x; centre) - Float64(x) for x in xs]
     all(s -> abs(s - sh[1]) < 1e-3, sh) || return (:straddles, 0.0)
     return (:shift, 360.0 * round(sh[1] / 360.0))      # a whole number of turns: remove the rounding of Float32 vertices
+end
+
+# ---- Animation (play the days on the map) -------------------------------------------------------------
+
+"The text of the Speed box at the start: 5 frames per second, 1 day per frame."
+const PLAY_DEFAULT_TEXT = "5, 1"
+const PLAY_MAX_FPS = 30.0
+const PLAY_MAX_STEP = 3650
+
+"""
+    parse_play_speed(txt) -> (kind, fps, step, message)
+
+Interpret the text of the Speed box: `fps` or `fps, step`, the number of frames per second (more than 0, at most $(PLAY_MAX_FPS)) and, optionally, the
+number of days between two frames (a whole number from 1 to $(PLAY_MAX_STEP); 1 when left out). Empty text or `default` means `$(PLAY_DEFAULT_TEXT)`. Commas, semicolons
+and spaces separate the two numbers. `kind` is `:ok`, or `:error` with `message` saying why (`fps` is `NaN` and `step` 0).
+"""
+function parse_play_speed(txt)
+    t = lowercase(strip(string(txt)))
+    bad = (kind = :error, fps = NaN, step = 0,
+           message = "Speed must be frames per second (more than 0, at most $(_num(PLAY_MAX_FPS))), then optionally days per frame (1 to $(PLAY_MAX_STEP)), e.g. 5 or 5, 7 (got \"$(strip(string(txt)))\").")
+    (isempty(t) || t == "default") && return (kind = :ok, fps = 5.0, step = 1, message = "")
+    toks = split(t, r"[,;\s]+"; keepempty = false)
+    length(toks) in (1, 2) || return bad
+    fps = tryparse(Float64, toks[1])
+    (fps === nothing || !isfinite(fps) || fps <= 0 || fps > PLAY_MAX_FPS) && return bad
+    step = 1
+    if length(toks) == 2
+        x = tryparse(Float64, toks[2])
+        (x === nothing || !isfinite(x) || x != round(x) || x < 1 || x > PLAY_MAX_STEP) && return bad
+        step = Int(x)
+    end
+    return (kind = :ok, fps = fps, step = step, message = "")
+end
+
+"""
+    play_speed_text(fps, step) -> String
+
+The speed in words, shown under the Speed box so that the two numbers are never a guess: `"5 fps, 1 day per frame"`, `"2.5 fps, 7 days per frame"`.
+"""
+play_speed_text(fps, step) = string(_num(fps), " fps, ", step, step == 1 ? " day" : " days", " per frame")
+
+"""
+    play_next(current, step, range) -> (action, target)
+
+What the animation does next, from the committed position `current` (an index into the days) with `step` days per frame, inside the
+slider range `range` (a range of day indices). `:finished` when `current` is already the last day of the range (`target` is `current`);
+otherwise `:advance` with the next day to show, `current + step` but never beyond the last day, and `current` is first brought into the range
+(a day before its start goes to its first day, so the animation starts there).
+"""
+function play_next(current::Integer, step::Integer, range)
+    lo, hi = first(range), last(range)
+    current >= hi && return (:finished, current)
+    current < lo && return (:advance, lo)
+    return (:advance, min(current + step, hi))
+end
+
+"The most frames one MP4 may have (each frame is one map read and one render): a full 1982-today range at one day per frame is far beyond it."
+const MP4_MAX_FRAMES = 3000
+
+"""
+    video_days(lo, hi, step; max_frames = MP4_MAX_FRAMES) -> (ok, days, message)
+
+The days (indices) of the MP4: the animation's own sequence, `lo`, `lo + step`, ... and always `hi` last (as `play_next` does), so a video and a Play show
+the same days. `ok` is false, with `message` saying what to change, when there are fewer than two days or more than `max_frames` frames.
+"""
+function video_days(lo::Integer, hi::Integer, step::Integer; max_frames::Integer = MP4_MAX_FRAMES)
+    hi > lo || return (ok = false, days = Int[], message = "need at least two days in the range (the Dates range gives $(lo) to $(hi))")
+    days = collect(Int, lo:step:hi)
+    last(days) == hi || push!(days, hi)
+    n = length(days)
+    n <= max_frames || return (ok = false, days = Int[],
+        message = "$(n) frames is more than the limit of $(max_frames): shorten the Dates range or raise the days per frame in Speed")
+    return (ok = true, days = days, message = "")
 end
 
 # Wording that names the edge of the map for a centre: "160°W" (the edge, wrapped) and "-160°…200°E" (the interval).

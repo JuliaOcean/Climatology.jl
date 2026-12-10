@@ -92,7 +92,16 @@ The app does not repeat this definition; this paragraph is where it is written.
 
 Seven groups in a column at the top right. Click a group name to open it; opening one closes the others. *Selection* is open at the start.
 
-- **Map**: the field, its source (*Zarr store* or *NetCDF files*) and the colormap.
+- **Map**: the field, its source (*Zarr store* or *NetCDF files*), the colormap, the *Centre* of the map, and the animation (*Play*, ■, *Cycle*, *Speed*).
+  *Play* shows the days one after another on the map, the contours and the date line of the series, from the day on the slider to the last day of the *Dates* range
+  (from its first day when the slider is already at the end); ■ stops where it is and *Resume* goes on from there. With *Cycle* on (the default) the animation goes back to
+  the first day at the end of the range and keeps playing until ■; with it off it stops at the last day. *Speed* takes two numbers, **frames per second, days per frame**
+  (`5`, `10, 7`; the second is optional; at most 30 frames per second; empty for `5, 1`), with Enter or *Go*; a small line under the box repeats the speed in use in words
+  (`10 fps, 7 days per frame`), and a new speed applies while it plays. Each frame is read like a click on ▲, so a slow read slows the animation down instead of skipping
+  days. With the *Zarr store* the last day is the last day the store covers (the newest days exist only as NetCDF files); the animation also stops when a frame cannot be
+  shown (the Activity says why). The series, the polygon and everything else stay as they are. *How smooth it is* depends on how fast a map is read: the Zarr store is
+  chunked for point series (30x30x30), so a full map costs about 0.15 s, and the animation then runs at 5 to 7 frames per second at best whatever the speed asked
+  for. A layout made for maps (for instance 120x120x7, about 0.04 s per map) would be smoother; see `notes/performance_ZZarr_layouts.md`.
 - **Series**: what to show (SST, daily anomaly or both), the running mean, the *Dates* range and the series source.
 - **Selection**: *Select point* (click the map, then *Accept*, or type `lon, lat` and press *Go*); *Draw polygon*, *Close*, *Undo*, *Clear*.
   A closed polygon shows the area-weighted mean of the plotted map field inside it. *Polygon series* reads the full record of the native cells inside it.
@@ -132,14 +141,21 @@ Both are inside the control column, so *Save clean dashboard PNG* leaves them ou
 
 ### [Exports](@id OISST-Explorer-exports)
 
-The *Export* group has five buttons: *Save dashboard as PNG* (the whole figure as displayed, controls included), *Save clean dashboard PNG*
+The *Export* group has six buttons: *Save dashboard as PNG* (the whole figure as displayed, controls included), *Save clean dashboard PNG*
 (the same without the controls; the file name has `_clean`, so the two never overwrite each other), *Save map as PNG*,
-*Save series as PNG* and *Save data snapshot (JLD2)*. Everything is written to one output folder, shown in *Details*.
+*Save series as PNG*, *Save data snapshot (JLD2)* and *Save animation as MP4*. Everything is written to one output folder, shown in *Details*.
 With `define_explorer` it is `joinpath(output_dir, "exports")`, and *Details* gives `define_explorer` as the reason it was chosen.
 
 The folder is checked before anything is created. It is refused, with a message in the status line and an entry in *Activity*, if it is, lies inside, or contains
 one of the data folders (links are resolved), and an export then writes nothing and creates nothing.
 *Activity* records an export by its file name; *Details* has the folder.
+*Save animation as MP4* records the map (axis, colorbar, title, selection marks and contours, as in *Save map as PNG*) for the days *Play* would show: from the first
+to the last day of the *Dates* range (under the Zarr source, up to the last day of the store), every *days per frame* of *Speed*, at its *frames per second*.
+The file name says which (`oisst_anim_<field>_<first>_to_<last>_<fps>fps[_<n>d].mp4`). The days are read one after another, as for *Play*, so a full year at one day per frame
+takes a few minutes with the Zarr store chunked as it is now (see the note on smoothness above); a range of more than 3000 frames is refused with the number to cut. The slider is put back on its
+day when the video is done. While it records, *Play* is refused, and *Save animation as MP4* is refused while *Play* runs. The encoder (H.264, no sound) is ffmpeg from the
+`FFMPEG_jll` package that Makie already depends on, so nothing else needs to be installed.
+
 The snapshot is a plain JLD2 file (series, map, selection, polygon, display settings, and a `meta` section with `schema_version = 1`
 and the provenance); read it with `JLD2.load(file, "meta")`. There is no reader function in the package.
 

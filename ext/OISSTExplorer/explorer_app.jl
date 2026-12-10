@@ -163,6 +163,122 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
         centre_box.stored_string[] = centre_text(c)
         syncing_centre[] = false
     end
+    # Animation: play the days on the map and the date rule, one frame after another, from the committed day to the last day of the "Dates" range
+    # (under the Zarr source: the last day the store covers; the newest files exist only as NetCDF). With Cycle on (the default) it goes back to the first day
+    # at the end and keeps playing until Stop; with it off it stops there. Each
+    # frame is the same step as the ▲ button (set_close_to! on the date slider), so the map, the contours, the cursor and the rule follow exactly as they do
+    # for a click, and nothing else changes (the series is the full record). One task steps the slider, waits what is left of 1/fps, and re-reads the
+    # speed box every frame (a new speed applies at once). It ends at the last day (unless Cycle is on), at Stop, or when a frame does not show the day asked for (the end of the
+    # Zarr store, a refused field): the Activity says which. ▶ at the last day starts again from the first day of the range.
+    Label(g_map[5, 1], "Play:"; fontsize = fs, halign = :right)
+    play_btn = Makie.Button(g_map[5, 2]; label = "▶ Play", fontsize = fs, height = hgt, width = 104, padding = (2, 2, 2, 2), halign = :left)
+    stop_btn = Makie.Button(g_map[5, 3]; label = "■", fontsize = fs, height = hgt, width = 26, padding = (2, 2, 2, 2))
+    Label(g_map[6, 1], "Cycle:"; fontsize = fs, halign = :right)
+    cycle_toggle = Toggle(g_map[6, 2]; active = true, height = 14, width = 28, halign = :left)   # at the last day, go back to the first and keep playing
+    Label(g_map[7, 1], "Speed:"; fontsize = fs, halign = :right)   # "frames per second, days per frame"
+    speed_box = Textbox(g_map[7, 2]; width = 110, height = 18, fontsize = fs, textpadding = (6, 6, 4, 4), placeholder = "fps, days/frame",
+        stored_string = explorer_core.PLAY_DEFAULT_TEXT, displayed_string = explorer_core.PLAY_DEFAULT_TEXT)
+    speed_go_btn = Makie.Button(g_map[7, 3]; label = "Go", fontsize = fs, height = hgt, width = 26, padding = (2, 2, 2, 2))
+    playing = Observable(false)
+    play_speed = Observable((fps = 5.0, step = 1))                  # what the speed box says now (always a valid pair)
+    # The two numbers in words, under the box: what is in use ("5 fps, 1 day per frame"), so a typed "10, 7" is never a guess.
+    speed_hint = Label(g_map[8, 2:3], lift(s -> explorer_core.play_speed_text(s.fps, s.step), play_speed); fontsize = 9, halign = :left, color = :gray40, tellwidth = false)
+    play_epoch = Ref(0)                                             # counts starts, so a task that was stopped cannot go on
+    syncing_speed = Ref(false)
+    speed_text(s) = string(_num_frame(s.fps), ", ", s.step)
+    function set_speed_text!(str)   # stored and displayed must match (else the text is drawn in the placeholder grey)
+        syncing_speed[] = true
+        speed_box.displayed_string[] = str
+        speed_box.stored_string[] = str
+        syncing_speed[] = false
+    end
+    function apply_speed!(txt)       # a bad text changes nothing, says why, and the box goes back to the speed in use
+        r = explorer_core.parse_play_speed(txt)
+        if r.kind === :ok
+            play_speed[] = (fps = r.fps, step = r.step)
+        else
+            notice!(:warning, r.message)
+        end
+        set_speed_text!(speed_text(play_speed[]))
+        return nothing
+    end
+    on(_ -> apply_speed!(speed_box.displayed_string[]), speed_go_btn.clicks)
+    on(speed_box.stored_string) do txt
+        (syncing_speed[] || txt === nothing) || apply_speed!(txt)
+    end
+    function play_bounds()           # the first and the last day the animation runs over, as day indices
+        r = day_slider.range[]
+        lo, hi = first(r), last(r)
+        cl = oisst_adapter.mod.zarr_clamp(oisst_adapter.data, hi, sel_variable[], map_source[])   # beyond the Zarr store: the last Zarr day is the end
+        cut = cl !== nothing && cl.index in r
+        cut && (hi = cl.index)
+        return lo, hi, cut
+    end
+    finish_text(hi, cut) = "Animation finished at $(oisst_days.dates[hi])" * (cut ? " (the Zarr store ends there; choose NetCDF files for later dates)" : "")
+    export_busy = Ref(false)         # true while an export runs (the MP4 steps the day slider, so Play must not run then)
+    resumable = Ref(false)           # true after a Stop in the middle of the range: the button then says Resume
+    on(playing) do p
+        play_btn.label[] = p ? "Playing…" : resumable[] ? "▶ Resume" : "▶ Play"
+        play_btn.buttoncolor[] = p ? RGBf(0.8, 1.0, 0.8) : RGBf(0.94, 0.94, 0.94)
+    end
+    function stop_play!(why = "")
+        playing[] || return nothing
+        resumable[] = isempty(why)
+        playing[] = false
+        isempty(why) && log_activity!(:info, "Animation stopped at $(oisst_days.dates[day_slider.value[]])")
+        return nothing
+    end
+    function start_play!()
+        if playing[]
+            return nothing
+        end
+        if export_busy[]
+            notice!(:refusal, "Animation: an export is running, wait for it to end.")
+            return nothing
+        end
+        lo, hi, _ = play_bounds()
+        if lo >= hi
+            notice!(:refusal, "Animation: fewer than two days to play ($(oisst_days.dates[lo]) to $(oisst_days.dates[hi])).")
+            return nothing
+        end
+        day_slider.value[] >= hi && set_close_to!(day_slider, lo)   # at the end: start from the first day of the range
+        play_epoch[] += 1; epoch = play_epoch[]
+        resumable[] = false; playing[] = true
+        log_activity!(:info, "Animation started at $(oisst_days.dates[day_slider.value[]]): $(explorer_core.play_speed_text(play_speed[].fps, play_speed[].step))")
+        @async try
+            while playing[] && play_epoch[] == epoch
+                t0 = time()
+                fps, step = play_speed[].fps, play_speed[].step
+                lo, hi, cut = play_bounds()
+                a, target = explorer_core.play_next(day_slider.value[], step, lo:hi)
+                if a === :finished
+                    if cycle_toggle.active[] && lo < hi
+                        target = lo        # back to the first day (logged once per run: the same message in a row is not repeated)
+                        log_activity!(:info, "Animation cycles back to $(oisst_days.dates[lo])"; dedupe = true)
+                    else
+                        resumable[] = false; playing[] = false
+                        log_activity!(:info, finish_text(day_slider.value[], cut))
+                        break
+                    end
+                end
+                set_close_to!(day_slider, target)   # commits the day and loads its map in this call
+                shown = map_shown[].date
+                if day_slider.value[] != target || shown != oisst_days.dates[day_slider.value[]]
+                    why = map_status[]          # the clamp or the refusal message of that frame
+                    resumable[] = false; playing[] = false
+                    log_activity!(:warning, "Animation stopped at $(shown === nothing ? "no map" : shown)" * (isempty(why) ? "" : ": " * why))
+                    break
+                end
+                sleep(max(0.0, 1 / fps - (time() - t0)))
+            end
+        catch e
+            resumable[] = false; playing[] = false
+            notice!(:warning, "Animation stopped: " * first(sprint(showerror, e), 150))
+        end
+        return nothing
+    end
+    on(_ -> start_play!(), play_btn.clicks)
+    on(_ -> stop_play!(), stop_btn.clicks)
 
     # Two day observables. `day_live` (the day under the handle) follows the slider while it is dragged (date label and time-series date rule,
     # cheap). `day_commit` changes only when the day is committed: on release after a drag, or at once for a click
@@ -698,14 +814,15 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
         end
         return nothing
     end
-    # Export group: four PNG buttons and one data button. The output folder and the last export are in Details, the results in Activity (and the status line).
+    # Export group: four PNG buttons, one data button and one MP4 button. The output folder and the last export are in Details, the results in Activity (and the status line).
     # The buttons only call `run_export` (end of this cell); the folder is checked before anything is created.
     export_btns = (
         dashboard = Makie.Button(g_exp[1, 1:3]; label = "Save dashboard as PNG", fontsize = fs, height = hgt, width = 150, padding = (2, 2, 2, 2), halign = :left),
         dashboard_clean = Makie.Button(g_exp[2, 1:3]; label = "Save clean dashboard PNG", fontsize = fs, height = hgt, width = 150, padding = (2, 2, 2, 2), halign = :left),
         map = Makie.Button(g_exp[3, 1:3]; label = "Save map as PNG", fontsize = fs, height = hgt, width = 150, padding = (2, 2, 2, 2), halign = :left),
         series = Makie.Button(g_exp[4, 1:3]; label = "Save series as PNG", fontsize = fs, height = hgt, width = 150, padding = (2, 2, 2, 2), halign = :left),
-        data = Makie.Button(g_exp[5, 1:3]; label = "Save data snapshot (JLD2)", fontsize = fs, height = hgt, width = 150, padding = (2, 2, 2, 2), halign = :left))
+        data = Makie.Button(g_exp[5, 1:3]; label = "Save data snapshot (JLD2)", fontsize = fs, height = hgt, width = 150, padding = (2, 2, 2, 2), halign = :left),
+        video = Makie.Button(g_exp[6, 1:3]; label = "Save animation as MP4", fontsize = fs, height = hgt, width = 150, padding = (2, 2, 2, 2), halign = :left))
     last_export = Observable("")   # the path of the last successful export ("" = none yet); shown in Details
     # Details and Activity (groups 6 and 7 of the column): a scrolling window each (add_scroll_text!): 18 lines of at most TEXT_WIDTH_CHARS characters and a 16 px
     # strip with the buttons ▲ ▼ and a hint of the hidden lines. The text is wrapped here (wrap_lines), so the line count is known. All blocks have an explicit size, which
@@ -718,8 +835,9 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     # 1 point, 2 polygon, 3 polygon note (small text), 4 polygon mean (three small lines), 5 polygon series, 6 location.
     for g in (g_map, g_series, g_ana), r in 1:size(g)[1]; rowsize!(g, r, Fixed(18)); end
     for r in (1, 2, 5, 6); rowsize!(g_sel, r, Fixed(18)); end
-    for r in 1:5; rowsize!(g_exp, r, Fixed(18)); end   # five buttons
+    for r in 1:6; rowsize!(g_exp, r, Fixed(18)); end   # six buttons
     rowsize!(g_sel, 3, Fixed(13)); rowsize!(g_sel, 4, Fixed(36))
+    rowsize!(g_map, 8, Fixed(12))      # the small text that says what the Speed numbers are
     for (g, w) in ((g_det, details_win), (g_act, activity_win)); rowsize!(g, 1, Fixed(w.height)); rowsize!(g, 2, Fixed(16)); end   # text window and button strip
     for g in bodies; rowgap!(g, 2); colgap!(g, 6); end
     # Accordion: each group header is a toggle and at most one group is open (Selection at the start), so the column
@@ -1013,6 +1131,33 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
                        classify = classify[], extremes_on = extremes_on.active[], map_variable = sel_variable[],
                        colormap_choice = map_obs.cmap_choice[], contour_anomaly = anom_level[], contour_sst = sst_level[]))
     end
+    # The MP4 of the animation: the map (axis, colorbar, title, marks, contours) for the days Play would show (same Dates range, same days per frame,
+    # same end under the Zarr source), at the frames per second of Speed. The figure is stepped like Play steps it (set_close_to! on the date slider, so map,
+    # contours and everything that follows the day behave as for a click), and the day on the slider is put back at the end, also after an error.
+    function video_plan()
+        lo, hi, _ = play_bounds()
+        sp = play_speed[]
+        vd = explorer_core.video_days(lo, hi, sp.step)
+        vd.ok || error(vd.message)
+        name = explorer_core.export_slug("oisst_anim", sel_variable[], oisst_days.dates[first(vd.days)], "to", oisst_days.dates[last(vd.days)],
+            "$(_num_frame(sp.fps))fps", sp.step > 1 ? "$(sp.step)d" : "") * ".mp4"
+        return (days = vd.days, fps = sp.fps, name = name)
+    end
+    function save_video_file(file, plan)
+        playing[] && error("stop the animation first")
+        orig = day_slider.value[]
+        function set_frame!(k)
+            target = plan.days[k]
+            set_close_to!(day_slider, target)
+            want = oisst_days.dates[target]
+            (day_slider.value[] == target && map_shown[].date == want) || error("frame $(k) (day $(want)) could not be shown: " * (isempty(map_status[]) ? "no reason given" : map_status[]))
+        end
+        try
+            explorer_makie.save_video(file, fig, (ax_map, cbar), length(plan.days), set_frame!; framerate = plan.fps)
+        finally
+            set_close_to!(day_slider, orig)
+        end
+    end
     export_data_name() = explorer_core.snapshot_name(series_tag[], map_shown[].variable, map_shown[].date === nothing ? "" : map_shown[].date)
     export_dashboard_name(; clean = false) = explorer_core.dashboard_name(map_shown[].variable, map_shown[].date === nothing ? "" : map_shown[].date, series_tag[]; clean = clean)
     # Export. `run_export(kind, dir)` -> (ok, message, file) never throws. Order: check the folder (nothing created), compute the
@@ -1024,7 +1169,8 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
         try
             v = explorer_core.validate_output_dir(dir; protected = protected_dirs)
             v.ok || return fail("Not saved: " * v.message; refused = true)
-            name = kind === :map ? export_map_name() : kind === :series ? export_series_name() :
+            vplan = kind === :video ? video_plan() : nothing
+            name = kind === :video ? vplan.name : kind === :map ? export_map_name() : kind === :series ? export_series_name() :
                    kind === :data ? export_data_name() : kind === :dashboard ? export_dashboard_name() :
                    kind === :dashboard_clean ? export_dashboard_name(clean = true) : error("unknown export $(kind)")
             snap = kind === :data ? data_snapshot() : nothing
@@ -1035,19 +1181,23 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
             kind === :dashboard && explorer_makie.save_dashboard(r.file, fig)   # as displayed, controls included
             kind === :dashboard_clean && save_clean(r.file)                      # controls hidden while it renders, then restored
             kind === :data && explorer_core.write_snapshot(r.file, snap, jld2)
+            kind === :video && save_video_file(r.file, vplan)
             return (ok = true, message = "Saved " * basename(r.file), file = r.file, refused = false)
         catch e
             return fail("Not saved: " * first(sprint(showerror, e), 200))
         end
     end
-    export_busy = Ref(false)
     for k in keys(export_btns)
         on(export_btns[k].clicks) do _
             if export_busy[]
                 notice!(:refusal, export_btns[k].label[] * ": an export is already running.")
                 return nothing
             end
-            export_busy[] = true; map_status[] = "Saving ..."
+            if k === :video && playing[]
+                notice!(:refusal, export_btns[k].label[] * ": stop the animation first.")
+                return nothing
+            end
+            export_busy[] = true; map_status[] = k === :video ? "Recording the animation (one frame per day) ..." : "Saving ..."
             @async try      # a task of its own: rendering a WGL figure waits for the browser, which must not block this callback
                 res = run_export(k); label = export_btns[k].label[]
                 if res.ok
@@ -1065,7 +1215,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     export_png = (run = run_export, map_name = export_map_name, series_name = export_series_name, data_name = export_data_name,
                   dashboard_name = export_dashboard_name, snapshot = data_snapshot, buttons = export_btns, status = map_status,
                   activity = activity, log = log_activity!)
-    handles = (; centre = centre_obs, centre_box, centre_go_btn, set_centre!, apply_centre!, day_slider, day_commit, day_live, next_btn, prev_btn, var_menu, cmap_menu, map_menu, series_menu, mode_menu, nday_menu, class_menu, range_box, loc_box, go_btn, extremes_on, anom_level_box, sst_level_box, group_btns, open_group, tools, poly_series_btn, poly_series_busy, export_btns, load_day!, select_at!, go_to_location!, apply_range!, apply_point_series!, apply_region_series!, refresh_series!, update_details!, run_export, log_activity!, notice!, map_shown, map_used, map_source, map_sources, sel_variable, map_status, map_loaded, refusal, clamping, activity, activity_lines_obs, series_source, series_mode, nday, classify, raw_series, series_shown, series_kind, series_title, series_insert_obs, series_desc, series_where, series_tag, details_text, details_win, activity_win, view_range, anom_level, sst_level, ov, poly_stat_text, select_epoch, cursor_text, last_export, provenance, zarr_cov, req_xy, box_xy, controls, ax_ts, ax_sst, ax_pdf2, cbar, hm, cmap, series_pts, sst_pts, series_col, pdf1, pdf2, density_two)
+    handles = (; play_btn, stop_btn, cycle_toggle, speed_hint, speed_box, speed_go_btn, playing, play_speed, start_play!, stop_play!, apply_speed!, centre = centre_obs, centre_box, centre_go_btn, set_centre!, apply_centre!, day_slider, day_commit, day_live, next_btn, prev_btn, var_menu, cmap_menu, map_menu, series_menu, mode_menu, nday_menu, class_menu, range_box, loc_box, go_btn, extremes_on, anom_level_box, sst_level_box, group_btns, open_group, tools, poly_series_btn, poly_series_busy, export_btns, load_day!, select_at!, go_to_location!, apply_range!, apply_point_series!, apply_region_series!, refresh_series!, update_details!, run_export, log_activity!, notice!, map_shown, map_used, map_source, map_sources, sel_variable, map_status, map_loaded, refusal, clamping, activity, activity_lines_obs, series_source, series_mode, nday, classify, raw_series, series_shown, series_kind, series_title, series_insert_obs, series_desc, series_where, series_tag, details_text, details_win, activity_win, view_range, anom_level, sst_level, ov, poly_stat_text, select_epoch, cursor_text, last_export, provenance, zarr_cov, req_xy, box_xy, controls, ax_ts, ax_sst, ax_pdf2, cbar, hm, cmap, series_pts, sst_pts, series_col, pdf1, pdf2, density_two)
     return (; fig, ax_map, map_obs, save_clean, export_png, ax_pdf, handles)
 end
 

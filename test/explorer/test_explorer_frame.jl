@@ -198,6 +198,33 @@ using Climatology.OISSTExplorer.ExplorerCore   # the package module (moved to sr
         end
     end
 
+    @testset "the animation: speed text and the next frame" begin
+        ok(t) = (r = parse_play_speed(t); @test r.kind === :ok && r.message == ""; (r.fps, r.step))
+        @test ok("5") == (5.0, 1) && ok("5, 1") == (5.0, 1) && ok("10, 7") == (10.0, 7) && ok("2.5; 30") == (2.5, 30) && ok("  1   365 ") == (1.0, 365) && ok("0.5") == (0.5, 1)
+        @test ok("30") == (30.0, 1) && ok("30, 3650") == (30.0, 3650) && ok("7.0, 2.0") == (7.0, 2)
+        @test ok("") == (5.0, 1) && ok("  ") == (5.0, 1) && ok("Default") == (5.0, 1) && PLAY_DEFAULT_TEXT == "5, 1" && PLAY_MAX_FPS == 30.0 && PLAY_MAX_STEP == 3650
+        for t in ("abc", "0", "-5", "31", "5, 0", "5, -1", "5, 1.5", "5, 3651", "5, 1, 1", "Inf", "NaN", "5, x", ",", "1e9")
+            r = parse_play_speed(t); @test r.kind === :error && isnan(r.fps) && r.step == 0 && startswith(r.message, "Speed must be frames per second")
+        end
+        @test occursin("(got \"31\")", parse_play_speed("31").message) && occursin("at most 30", parse_play_speed("31").message)
+        # the next frame: from the committed day, inside the range
+        @test play_next(1, 1, 1:10) == (:advance, 2) && play_next(5, 3, 1:10) == (:advance, 8) && play_next(9, 5, 1:10) == (:advance, 10)       # never beyond the last day
+        @test play_speed_text(5.0, 1) == "5 fps, 1 day per frame" && play_speed_text(2.5, 7) == "2.5 fps, 7 days per frame" && play_speed_text(30, 365) == "30 fps, 365 days per frame"
+        @test video_days(1, 9, 2) == (ok = true, days = [1, 3, 5, 7, 9], message = "") && video_days(1, 10, 4).days == [1, 5, 9, 10]           # the days Play shows
+        @test video_days(3, 3, 1).ok == false && occursin("at least two days", video_days(3, 3, 1).message) && isempty(video_days(5, 2, 1).days)
+        @test video_days(1, 4001, 1).ok == false && occursin("4001 frames is more than the limit of 3000", video_days(1, 4001, 1).message)
+        @test video_days(1, 4001, 2).ok && length(video_days(1, 4001, 2).days) == 2001 && video_days(1, 40, 1; max_frames = 40).ok && !video_days(1, 41, 1; max_frames = 40).ok
+        @test play_next(10, 1, 1:10) == (:finished, 10) && play_next(12, 1, 1:10) == (:finished, 12)
+        @test play_next(3, 1, 5:20) == (:advance, 5) && play_next(5, 2, 5:20) == (:advance, 7)                                           # before the range: start at its first day
+        @test play_next(20, 1, 5:20) == (:finished, 20) && play_next(1, 1, 1:1) == (:finished, 1)
+        n = 1; steps = 0
+        while true
+            a, t = play_next(n, 7, 1:100); a === :advance || break
+            n = t; steps += 1
+        end
+        @test n == 100 && steps == 15                                                                                                    # 1, 8, ..., 99, 100
+    end
+
     @testset "contour label" begin
         @test contour_xlabel(()) == "longitude"
         @test occursin("contours: anomaly 1.0 °C (black)", contour_xlabel((("anomaly", 1.0, :black, ""),)))

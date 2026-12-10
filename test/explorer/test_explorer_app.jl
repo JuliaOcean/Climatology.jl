@@ -16,7 +16,7 @@ using .AppFixtures
 
 # The handles the tests below read (every `h.<name>`). Pinned by name, so adding a handle to the figure does not break the suite; removing or renaming one does.
 # (It used to be `length(h) == 86`.)
-const HANDLE_NAMES = (:activity, :anom_level, :anom_level_box, :apply_range!, :ax_sst, :ax_ts, :box_xy, :clamping, :centre, :centre_box, :centre_go_btn, :set_centre!, :apply_centre!, :class_menu, :classify, :controls, :cursor_text, :day_live, :day_slider, :density_two, :details_text, :extremes_on, :go_btn, :group_btns, :last_export, :loc_box, :map_loaded, :map_shown, :map_source, :map_sources, :map_status, :map_used, :mode_menu, :nday, :nday_menu, :notice!, :open_group, :ov, :pdf1, :pdf2, :poly_series_btn, :poly_series_busy, :poly_stat_text, :range_box, :raw_series, :refusal, :req_xy, :sel_variable, :select_at!, :select_epoch, :series_col, :series_desc, :series_insert_obs, :series_kind, :series_menu, :series_mode, :series_pts, :series_shown, :series_source, :series_tag, :series_title, :series_where, :sst_level, :sst_level_box, :sst_pts, :tools, :var_menu, :view_range, :zarr_cov)
+const HANDLE_NAMES = (:activity, :anom_level, :anom_level_box, :apply_range!, :ax_sst, :ax_ts, :box_xy, :clamping, :play_btn, :stop_btn, :cycle_toggle, :speed_hint, :speed_box, :speed_go_btn, :playing, :play_speed, :start_play!, :stop_play!, :apply_speed!, :centre, :centre_box, :centre_go_btn, :set_centre!, :apply_centre!, :class_menu, :classify, :controls, :cursor_text, :day_live, :day_slider, :density_two, :details_text, :extremes_on, :go_btn, :group_btns, :last_export, :loc_box, :map_loaded, :map_shown, :map_source, :map_sources, :map_status, :map_used, :mode_menu, :nday, :nday_menu, :notice!, :open_group, :ov, :pdf1, :pdf2, :poly_series_btn, :poly_series_busy, :poly_stat_text, :range_box, :raw_series, :refusal, :req_xy, :sel_variable, :select_at!, :select_epoch, :series_col, :series_desc, :series_insert_obs, :series_kind, :series_menu, :series_mode, :series_pts, :series_shown, :series_source, :series_tag, :series_title, :series_where, :sst_level, :sst_level_box, :sst_pts, :tools, :var_menu, :view_range, :zarr_cov)
 
 # The geometry in these tests (clicks, polygon vertices, display longitudes such as 150 or 205) was written for the map centred on 20 degE
 # (-160...200). They build with centre = 20 unless a test says otherwise; the default centre (-160) and 180 have their own testsets at the end.
@@ -32,7 +32,7 @@ const GROUPS = ["Map", "Series", "Selection", "Analysis / overlays", "Export", "
     @test all(in(keys(h)), HANDLE_NAMES) && h.activity === app.export_png.activity && h.map_status === app.export_png.status
     @test sort(collect(keys(app.export_png))) == sort([:run, :map_name, :series_name, :data_name, :dashboard_name, :snapshot, :buttons, :status, :activity, :log])
     @test sort([b.label[] for b in values(app.export_png.buttons)]) ==
-          sort(["Save dashboard as PNG", "Save clean dashboard PNG", "Save map as PNG", "Save series as PNG", "Save data snapshot (JLD2)"])
+          sort(["Save dashboard as PNG", "Save clean dashboard PNG", "Save map as PNG", "Save series as PNG", "Save data snapshot (JLD2)", "Save animation as MP4"])
     img = Makie.colorbuffer(app.fig); @test size(img, 1) > 500 && size(img, 2) > 1000                  # it renders
     # a second build in the same process is a different figure with the same start state
     app2 = build(); @test app2.fig !== app.fig && app2.handles.map_shown[].date == h.map_shown[].date
@@ -537,6 +537,34 @@ end
     @test startswith(h2.map_status[], "Save map as PNG: Not saved") && !ispath("/fake/data/exports")
 end
 
+@testset "exports: the MP4 of the animation" begin
+    out = mktempdir(); app = build(; out = out); h = app.handles; ex = app.export_png; dir = joinpath(out, "exports")
+    @test app.export_png.buttons.video.label[] == "Save animation as MP4"
+    # the days, name and size: files source, all 9 days, 2 frames per second, 2 days per frame: days 1,3,5,7,9
+    h.map_menu.i_selected[] = 2; sleep(0.5); day!(h, 4); sleep(0.4)
+    h.speed_box.displayed_string[] = "2, 2"; h.speed_box.stored_string[] = "2, 2"
+    seen = Date[]; w = on(h.map_shown) do sh; push!(seen, sh.date); end
+    r = ex.run(:video); off(w)
+    @test r.ok && r.message == "Saved " * basename(r.file) && isfile(r.file) && filesize(r.file) > 1000
+    @test basename(r.file) == "oisst_anim_$(h.sel_variable[])_$(DAYS[1])_to_$(DAYS[9])_2fps_2d.mp4"
+    @test seen == DAYS[[1, 3, 5, 7, 9, 4]]                                                                           # the days Play would show, then the day it was on
+    @test h.day_slider.value[] == 4 && h.map_shown[].date == DAYS[4]                                                 # the slider is back where it was
+    hdr = read(r.file, 12); @test String(hdr[5:8]) == "ftyp"                                                         # an MP4 container
+    # a Dates range limits it, and a range that is too short is refused with its reason (nothing written)
+    h.apply_range!("2020-01-30, 2020-02-01"); sleep(0.5)
+    r2 = ex.run(:video); @test r2.ok && occursin("$(DAYS[3])_to_$(DAYS[5])", basename(r2.file))
+    h.apply_range!(""); sleep(0.4)       # (a one-day Dates range is refused by the Dates box itself; video_days is tested in the frame tests)
+    # while it plays: refused by the button (the day slider is in use)
+    h.speed_box.displayed_string[] = "2, 1"; h.speed_box.stored_string[] = "2, 1"; day!(h, 1); sleep(0.4); h.play_btn.clicks[] += 1
+    @test wait_for(() -> h.playing[]); n1 = length(h.activity[]); app.export_png.buttons.video.clicks[] += 1
+    @test h.activity[][1].severity === :refusal && occursin("stop the animation first", h.activity[][1].message); h.stop_btn.clicks[] += 1
+    # the button: Activity gets the file name, Details the last export; and Play is refused while the export runs
+    h.speed_box.displayed_string[] = "30, 4"; h.speed_box.stored_string[] = "30, 4"; day!(h, 2); sleep(0.4)
+    app.export_png.buttons.video.clicks[] += 1
+    @test wait_for(() -> startswith(h.last_export[] == "" ? "" : basename(h.last_export[]), "oisst_anim_"); t = 120.0) && endswith(h.last_export[], ".mp4")
+    @test startswith(h.activity[][1].message, "saved oisst_anim_") && h.day_slider.value[] == 2
+end
+
 @testset "details: the Details group follows the state on screen" begin
     app = build(); h = app.handles
     @test details_line(h, "Polygon") == "Polygon: none" && details_line(h, "Running mean") == "Running mean: off (daily values)"
@@ -932,4 +960,115 @@ end
     # and the refusals use the frame of the moment: a vertex beyond the new edge
     close_poly!(h, Point2f[(10, 20), (30, 20), (30, 30)])
     @test startswith(h.poly_stat_text[], "Polygon mean: not computed.\nPoints beyond the map") && occursin("20°E edge", h.poly_stat_text[])
+end
+
+@testset "animation: play, stop, resume, speed, and where it ends" begin
+    reset_reads!(); app = build(); h = app.handles                       # 9 file days; the fake Zarr store ends on day 6
+    ndays = length(h.day_slider.range[])
+    speed(txt) = (h.speed_box.displayed_string[] = txt; h.speed_box.stored_string[] = txt)
+    @test ndays == 9 && h.playing[] == false && h.play_btn.label[] == "▶ Play" && h.stop_btn.label[] == "■"
+    @test h.speed_box.displayed_string[] == "5, 1" && h.speed_box.stored_string[] == "5, 1" && h.play_speed[] == (fps = 5.0, step = 1)
+    @test h.speed_box.placeholder[] == "fps, days/frame"
+    @test h.cycle_toggle.active[] == true                                                                            # Cycle is on by default
+    h.cycle_toggle.active[] = false                                                                                  # the next checks are about the end of the range
+    # the speed box: Enter and Go, a bad text changes nothing and says why
+    speed("30, 1"); @test h.play_speed[] == (fps = 30.0, step = 1) && h.speed_box.displayed_string[] == "30, 1"
+    speed("10"); @test h.play_speed[] == (fps = 10.0, step = 1) && h.speed_box.displayed_string[] == "10, 1"          # the box shows the pair in use
+    h.speed_box.displayed_string[] = "20, 2"; @test h.play_speed[] == (fps = 10.0, step = 1)                          # typing alone changes nothing
+    h.speed_go_btn.clicks[] += 1; @test h.play_speed[] == (fps = 20.0, step = 2) && h.speed_box.stored_string[] == "20, 2"
+    na = length(h.activity[])
+    for bad in ("abc", "0", "99", "5, 0")
+        speed(bad)
+        @test h.play_speed[] == (fps = 20.0, step = 2) && h.speed_box.displayed_string[] == "20, 2" && h.speed_box.stored_string[] == "20, 2"
+        @test h.activity[][1].severity === :warning && startswith(h.activity[][1].message, "Speed must be frames per second") && h.map_status[] == h.activity[][1].message
+        @test occursin("(got \"$bad\")", h.activity[][1].message)
+    end
+    @test length(h.activity[]) == na + 4
+    speed(""); @test h.play_speed[] == (fps = 5.0, step = 1) && h.speed_box.displayed_string[] == "5, 1"                # empty: the default
+    # Zarr map source: play from day 1; the store ends on day 6, so the animation stops there and says why
+    speed("30, 1"); day!(h, 1); sleep(0.5); e0 = h.select_epoch[]; zr0 = zarr_reads()
+    h.play_btn.clicks[] += 1
+    @test h.playing[] || h.day_slider.value[] > 1                                                                    # it started (a very fast run may already be over)
+    @test wait_for(() -> !h.playing[])
+    @test h.day_slider.value[] == 6 && h.map_shown[].date == h.zarr_cov[2] && h.day_live[] == 6                      # the last Zarr day: the map, the slider and the cursor agree
+    @test any(m -> occursin("Animation started at $(DAYS[1])", m), messages(h))
+    stop_msg = only(filter(m -> startswith(m, "Animation finished at"), messages(h)))     # the end of the store is the end of the range, and it says so
+    @test startswith(stop_msg, "Animation finished at $(h.zarr_cov[2]) (the Zarr store ends there") && h.activity[][1].message == stop_msg && h.activity[][1].severity === :info
+    @test h.play_btn.label[] == "▶ Play" && zarr_reads() > zr0 && h.select_epoch[] == e0                              # maps were read; the selected place did not change
+    @test h.series_kind[] === :native                                                                                # the series is the full record: it did not move
+    # files map source: the same, but it runs to the last day, and says it finished
+    h.map_menu.i_selected[] = 2; sleep(0.5); day!(h, 3); sleep(0.5)
+    h.play_btn.clicks[] += 1
+    @test wait_for(() -> !h.playing[]) && h.day_slider.value[] == 9 && h.map_shown[].date == DAYS[9]
+    @test h.activity[][1].message == "Animation finished at $(DAYS[9])" && h.activity[][1].severity === :info && h.play_btn.label[] == "▶ Play"
+    @test h.map_used[] === :files
+    # play again at the last day: it starts again from the first day of the range
+    n0 = length(h.activity[]); h.play_btn.clicks[] += 1
+    @test wait_for(() -> !h.playing[]) && h.day_slider.value[] == 9 && any(m -> occursin("Animation started at $(DAYS[1])", m), messages(h)[1:length(h.activity[]) - n0 + 1])
+    # the days per frame: 4 days a frame from day 1 shows days 1, 5, 9
+    speed("30, 4"); day!(h, 1); sleep(0.4); seen = Date[]; stop_watch = on(h.map_shown) do sh; push!(seen, sh.date); end
+    h.play_btn.clicks[] += 1; @test wait_for(() -> !h.playing[]); off(stop_watch)
+    @test seen == [DAYS[5], DAYS[9]] && h.day_slider.value[] == 9
+    # a Dates range limits it: from the first day of the range to its last, and a start before the range begins there
+    h.apply_range!("2020-01-30, 2020-02-02"); sleep(0.5); lo, hi = first(h.day_slider.range[]), last(h.day_slider.range[])
+    @test (lo, hi) == (3, 6) && h.day_slider.value[] == 6                                                            # the committed day was moved into the range
+    speed("30, 1"); h.play_btn.clicks[] += 1; @test wait_for(() -> !h.playing[])
+    @test h.day_slider.value[] == hi && h.activity[][1].message == "Animation finished at $(DAYS[hi])"
+    h.apply_range!(""); sleep(0.4)
+    # Stop in the middle, then Resume where it stopped; the speed applies while it plays
+    speed("4, 1"); day!(h, 1); sleep(0.5)
+    h.play_btn.clicks[] += 1
+    @test wait_for(() -> h.day_slider.value[] >= 3) && h.playing[] && h.play_btn.label[] == "Playing…"
+    h.stop_btn.clicks[] += 1
+    @test !h.playing[] && h.play_btn.label[] == "▶ Resume"
+    stopped_at = h.day_slider.value[]; sleep(0.6); @test h.day_slider.value[] == stopped_at && 3 <= stopped_at < 9      # it stays where it stopped
+    @test h.activity[][1].message == "Animation stopped at $(DAYS[stopped_at])" && h.activity[][1].severity === :info
+    n1 = length(h.activity[]); h.stop_btn.clicks[] += 1; @test length(h.activity[]) == n1                                 # Stop when not playing: nothing
+    speed("30, 1"); h.play_btn.clicks[] += 1                                                                          # resume, faster
+    @test wait_for(() -> !h.playing[]) && h.day_slider.value[] == 9 && h.activity[][1].message == "Animation finished at $(DAYS[9])"
+    @test h.play_btn.label[] == "▶ Play"
+    # a second Play while playing does nothing: one task only
+    speed("2, 1"); day!(h, 1); sleep(0.5); h.play_btn.clicks[] += 1
+    @test wait_for(() -> h.playing[]); n2 = length(h.activity[]); h.play_btn.clicks[] += 1; h.play_btn.clicks[] += 1
+    @test length(h.activity[]) == n2 && h.playing[]; h.stop_btn.clicks[] += 1; @test !h.playing[]
+    # the controls lie in the Map group, inside the figure
+    h.open_group[] = 1; sleep(0.3)
+    for b in (h.play_btn, h.stop_btn, h.speed_box, h.speed_go_btn)
+        @test b.blockscene.visible[]
+        bb = b.layoutobservables.computedbbox[]; @test bb.widths[1] > 15 && bb.origin[1] >= 0 && bb.origin[1] + bb.widths[1] <= size(app.fig.scene)[1] && bb.origin[2] >= 0
+    end
+    h.open_group[] = 3
+end
+
+@testset "animation: cycle around, and the speed in words" begin
+    reset_reads!(); app = build(); h = app.handles
+    speed(txt) = (h.speed_box.displayed_string[] = txt; h.speed_box.stored_string[] = txt)
+    # the two numbers in words, next to the box, kept in step with the speed in use
+    @test h.speed_hint.text[] == "5 fps, 1 day per frame"
+    speed("12.5, 7"); @test h.speed_hint.text[] == "12.5 fps, 7 days per frame"
+    speed("abc"); @test h.speed_hint.text[] == "12.5 fps, 7 days per frame"
+    # Cycle on (default), files source: at the last day it goes back to the first and keeps playing until Stop
+    h.map_menu.i_selected[] = 2; sleep(0.5); speed("30, 1"); day!(h, 7); sleep(0.4)
+    @test h.cycle_toggle.active[]
+    seen = Date[]; w = on(h.map_shown) do sh; push!(seen, sh.date); end
+    h.play_btn.clicks[] += 1
+    @test wait_for(() -> length(seen) >= 6) && h.playing[]
+    h.stop_btn.clicks[] += 1; off(w); @test !h.playing[]
+    @test seen[1:4] == [DAYS[8], DAYS[9], DAYS[1], DAYS[2]]                                                           # 8, 9, then around to 1, 2
+    @test any(m -> startswith(m, "Animation cycles back to $(DAYS[1])"), messages(h))
+    @test !any(m -> startswith(m, "Animation finished"), messages(h))
+    # Play from the last frame with Cycle on starts at once, from the first day
+    day!(h, 9); sleep(0.4); seen = Date[]; w = on(h.map_shown) do sh; push!(seen, sh.date); end
+    h.play_btn.clicks[] += 1; @test wait_for(() -> length(seen) >= 3); h.stop_btn.clicks[] += 1; off(w)
+    @test seen[1] == DAYS[1] || seen[1] == DAYS[2]
+    # Cycle off: it stops at the last day
+    h.cycle_toggle.active[] = false; day!(h, 7); sleep(0.4); h.play_btn.clicks[] += 1
+    @test wait_for(() -> !h.playing[]) && h.day_slider.value[] == 9 && h.activity[][1].message == "Animation finished at $(DAYS[9])"
+    # Zarr source with Cycle on: the store's last day is the end, then back to the first day of the range
+    h.cycle_toggle.active[] = true; h.map_menu.i_selected[] = 1; sleep(0.5); day!(h, 5); sleep(0.4)
+    seen = Date[]; w = on(h.map_shown) do sh; push!(seen, sh.date); end
+    h.play_btn.clicks[] += 1; @test wait_for(() -> length(seen) >= 4) && h.playing[]
+    h.stop_btn.clicks[] += 1; off(w)
+    @test seen[1:3] == [DAYS[6], DAYS[1], DAYS[2]]
+    h.open_group[] = 1; sleep(0.3); @test h.cycle_toggle.blockscene.visible[]; h.open_group[] = 3
 end

@@ -6,7 +6,7 @@ import ..Makie   # the caller's `using WGLMakie` / `using CairoMakie` brings Mak
 using ..Makie
 using ..ExplorerCore   # the rules (modes, polygon); explorer_core.jl must be included before this file
 
-export blocks_of, block_visible, set_block_visible!, with_controls_hidden, save_dashboard, block_rect, save_cropped,
+export blocks_of, block_visible, set_block_visible!, with_controls_hidden, save_dashboard, block_rect, save_cropped, save_video,
        add_contour_overlays!, OverlayFields, update_overlay!, reorder_overlays!, add_selection_tools!, in_container, add_geo_frame!, add_inset_text!, add_scroll_text!, log_polygon_events!
 
 # A Label has its own `visible`; every other block only has `blockscene`.
@@ -90,6 +90,48 @@ function save_cropped(file, fig, blocks; pad = 6, renderer = Makie.colorbuffer, 
     rows, cols = ExplorerCore.crop_ranges(block_rect(blocks), Tuple(size(fig.scene)), size(img); pad = pad)
     saver(file, img[rows, cols])
     return file
+end
+
+"""
+    save_video(file, fig, blocks, nframes, set_frame!; framerate = 5, pad = 6, crf = 20, renderer = Makie.colorbuffer, ffmpeg = Makie.FFMPEG_jll.ffmpeg()) -> file
+
+An MP4 (H.264, yuv420p, no sound) of the part of `fig` that holds `blocks` (see `save_cropped`), one frame per call of `set_frame!(k)` for `k = 1:nframes`:
+`set_frame!` changes the figure (the day on the map), then the figure is rendered with `renderer(fig)` and the frame cut as in `save_cropped`. The crop is
+decided on the first frame; a later frame of another size is an error. Odd widths and heights lose their last pixel (yuv420p needs even sizes). The frames are
+piped to ffmpeg (the one in Makie's `FFMPEG_jll`, no other dependency) and nothing is kept in memory but the current frame. Any error, also ffmpeg's, removes
+the partial file and is passed on; the figure is only changed by `set_frame!`.
+"""
+function save_video(file, fig, blocks, nframes, set_frame!; framerate = 5, pad = 6, crf = 20, renderer = Makie.colorbuffer, ffmpeg = Makie.FFMPEG_jll.ffmpeg())
+    nframes >= 1 || throw(ArgumentError("a video needs at least one frame"))
+    proc = nothing; rows = cols = nothing; buf = nothing
+    try
+        for k in 1:nframes
+            set_frame!(k)
+            img = renderer(fig)
+            if rows === nothing
+                r, c = ExplorerCore.crop_ranges(block_rect(blocks), Tuple(size(fig.scene)), size(img); pad = pad)
+                rows = first(r):(first(r) + 2 * (length(r) ÷ 2) - 1); cols = first(c):(first(c) + 2 * (length(c) ÷ 2) - 1)
+                (isempty(rows) || isempty(cols)) && error("the part of the figure to record is empty")
+                buf = Array{UInt8}(undef, 3, length(cols), length(rows))
+                cmd = `$ffmpeg -y -loglevel error -f rawvideo -pixel_format rgb24 -s:v $(length(cols))x$(length(rows)) -framerate $(framerate) -i pipe:0
+                       -c:v libx264 -pix_fmt yuv420p -crf $(crf) -preset medium -an $file`
+                proc = open(pipeline(cmd; stdout = devnull, stderr = devnull), "w")
+            end
+            (size(img, 1) >= last(rows) && size(img, 2) >= last(cols)) || error("frame $(k) has another size than the first one")
+            for (j, y) in enumerate(rows), (i, x) in enumerate(cols)
+                p = img[y, x]
+                buf[1, i, j] = reinterpret(UInt8, Makie.N0f8(Makie.red(p))); buf[2, i, j] = reinterpret(UInt8, Makie.N0f8(Makie.green(p))); buf[3, i, j] = reinterpret(UInt8, Makie.N0f8(Makie.blue(p)))
+            end
+            write(proc, buf)        # rows from the top: the order of rgb24 raw video
+        end
+        close(proc.in); wait(proc)
+        success(proc) || error("ffmpeg failed (exit code $(proc.exitcode))")
+        return file
+    catch
+        try; proc === nothing || (close(proc.in); wait(proc)); catch; end
+        rm(file; force = true)
+        rethrow()
+    end
 end
 
 # ---- The figure in a container of its own -------------------------------------------------------------
