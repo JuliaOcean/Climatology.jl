@@ -6,7 +6,7 @@ module ClimatologyZarrExt
 
 using Dates, Zarr
 import Climatology
-import Climatology.OISSTExplorer.OISSTNative: open_store, write_store, Store, STORE_NAME, NLON, NLAT   # the stubs (their methods are below) and what the bodies read
+import Climatology.OISSTExplorer.OISSTNative: open_store, write_store, verify_store, Store, STORE_NAME, NLON, NLAT   # the stubs (their methods are below) and what the bodies read
 import Climatology.OISSTExplorer.OISSTNative: MANIFEST_NAME, plan_days, manifest_text, check_store_dir, check_source_day
 
 function open_store(dir::AbstractString)
@@ -59,14 +59,19 @@ function read_checked(read_day, file)
     end
 end
 
-function write_store(; data_path::AbstractString, store_dir::AbstractString, start::Date = Date(1982, 1, 1), stop::Union{Date,Nothing} = nothing,
-                     verbose::Bool = true, read_day = default_read_day)
-    plan = plan_days(data_path; start, stop)
-    nt = length(plan.dates)
-    check_store_dir(store_dir, data_path)
+function need_reader(read_day)
     if read_day === default_read_day && !hasmethod(Climatology.read_Dataset, Tuple{String,String})
         error("reading the daily files needs NCDatasets: load it first (`using NCDatasets`), or pass `read_day`")
     end
+    return nothing
+end
+
+function write_store(; data_path::AbstractString, store_dir::AbstractString, start::Date = Date(1982, 1, 1), stop::Union{Date,Nothing} = nothing,
+                     verbose::Bool = true, verify::Bool = true, read_day = default_read_day)
+    plan = plan_days(data_path; start, stop)
+    nt = length(plan.dates)
+    check_store_dir(store_dir, data_path)
+    need_reader(read_day)
     first_day = read_checked(read_day, plan.files[1])      # a wrong kind of file stops the run before anything is created
     store_dir = abspath(store_dir)
     final = joinpath(store_dir, STORE_NAME); partial = final * ".partial"
@@ -97,8 +102,67 @@ function write_store(; data_path::AbstractString, store_dir::AbstractString, sta
     mpath = joinpath(store_dir, MANIFEST_NAME)
     write(mpath * ".tmp", manifest_text(plan)); mv(mpath * ".tmp", mpath)       # last: a folder without a manifest is not a store
     bytes = sum(filesize(joinpath(r, f)) for (r, _, fs) in walkdir(final) for f in fs)
+    compared = 0
+    if verify
+        v = verify_store(store_dir; data_path, read_day)
+        v.ok || error("the store was written to $store_dir but did not pass the check against the source files; do not use it:\n  " * join(v.problems, "\n  "))
+        compared = v.compared
+        verbose && println("Checked against the source files: $compared days equal.")
+    end
     return (store_path = final, manifest_path = mpath, ndays = nt, first = first(plan.dates), last = last(plan.dates),
-            gaps = plan.gaps, preliminary = count(plan.preliminary), bytes = bytes)
+            gaps = plan.gaps, preliminary = count(plan.preliminary), bytes = bytes, verified = verify, compared = compared)
+end
+
+const SOURCE_NAME = r"^oisst-avhrr-v02r01\.(\d{8})(_preliminary)?\.nc$"
+
+# The file-name column of manifest.csv (open_store has already checked the format).
+manifest_files(dir) = [String(split(l, ',')[3]) for l in readlines(joinpath(dir, MANIFEST_NAME))[2:end] if !isempty(strip(l))]
+
+# `n` day positions of 1:nt, evenly spaced, always with the first and the last day.
+sample_days(nt::Integer, n::Integer) = unique(round.(Int, range(1, nt; length = clamp(n, 2, max(nt, 2)))))
+
+function verify_store(store_dir::AbstractString; data_path::Union{AbstractString,Nothing} = nothing, days::Integer = 20, all_days::Bool = false, read_day = default_read_day)
+    problems = String[]
+    result(s, compared) = (ok = isempty(problems), problems = problems, ndays = s === nothing ? 0 : length(s.dates), compared = compared, structure_only = data_path === nothing)
+    s = try
+        open_store(store_dir)
+    catch e
+        e isa InterruptException && rethrow()
+        push!(problems, "open_store: " * (e isa ErrorException ? e.msg : sprint(showerror, e)))
+        return result(nothing, 0)
+    end
+    nt = length(s.dates)
+    chunks = try Tuple(s.array.metadata.chunks) catch; nothing end
+    chunks == (30, 30, 30) || push!(problems, "chunks are $chunks, expected (30, 30, 30)")
+    files = manifest_files(store_dir)
+    for k in 1:nt
+        m = match(SOURCE_NAME, files[k])
+        if m === nothing
+            push!(problems, "manifest row $k: $(files[k]) is not a daily OISST file name")
+        else
+            Date(m.captures[1], dateformat"yyyymmdd") == s.dates[k] || push!(problems, "manifest row $k: the date $(s.dates[k]) does not match the file name $(files[k])")
+            (m.captures[2] !== nothing) == s.prelim[k] || push!(problems, "manifest row $k: the preliminary flag does not match the file name $(files[k])")
+        end
+    end
+    data_path === nothing && return result(s, 0)
+    isdir(data_path) || (push!(problems, "OISST data folder not found: $data_path"); return result(s, 0))
+    need_reader(read_day)
+    compared = 0
+    for t in (all_days ? (1:nt) : sample_days(nt, days))
+        src = joinpath(data_path, Dates.format(s.dates[t], "yyyymm"), files[t])
+        isfile(src) || (push!(problems, "day $(s.dates[t]) (time index $t): the source file $(files[t]) is not in $data_path"); continue)
+        try
+            raw = read_checked(read_day, src)
+            stored = Array(s.array[:, :, t])
+            bad = findall(stored .!= raw)
+            isempty(bad) ? (compared += 1) :
+                push!(problems, "day $(s.dates[t]) (time index $t): $(length(bad)) of $(length(raw)) cells differ from $(files[t]); first at $(Tuple(first(bad)))")
+        catch e
+            e isa InterruptException && rethrow()
+            push!(problems, "day $(s.dates[t]) (time index $t): " * (e isa ArgumentError ? e.msg : sprint(showerror, e)))
+        end
+    end
+    return result(s, compared)
 end
 
 end
