@@ -216,7 +216,7 @@ overwritten. The array is written to `$STORE_NAME.partial`, 30 days at a time, a
 
 `read_day(path)` returns `(raw, fill, scale, offset)` for one daily file: `raw` the `(1440, 720)` raw `Int16` array and the three attributes of `sst`. The default reads the
 files through `Climatology.read_Dataset` (NCDatasets); a test can pass a fake. With `verify = true` the finished store is checked with [`verify_store`](@ref) (20 days against the
-source files) and an error says so if it does not pass. Returns `(store_path, manifest_path, ndays, first, last, gaps, preliminary, bytes, verified, compared)`.
+source files); if it does not pass, `_SUCCESS` is renamed to `_FAILED_CHECK` (so `open_store` refuses the store; nothing is deleted) and an error lists the problems. Returns `(store_path, manifest_path, ndays, first, last, gaps, preliminary, bytes, verified, compared)`.
 """
 function write_store end   # the method is in ClimatologyZarrExt (loaded with Zarr)
 

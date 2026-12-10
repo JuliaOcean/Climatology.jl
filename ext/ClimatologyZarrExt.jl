@@ -105,7 +105,11 @@ function write_store(; data_path::AbstractString, store_dir::AbstractString, sta
     compared = 0
     if verify
         v = verify_store(store_dir; data_path, read_day)
-        v.ok || error("the store was written to $store_dir but did not pass the check against the source files; do not use it:\n  " * join(v.problems, "\n  "))
+        if !v.ok
+            mv(joinpath(final, "_SUCCESS"), joinpath(final, "_FAILED_CHECK"))      # open_store now refuses the store; nothing is deleted
+            shown = join(first(v.problems, 5), "\n  ") * (length(v.problems) > 5 ? "\n  ... and $(length(v.problems) - 5) more" : "")
+            error("the store written to $store_dir did not pass the check against the source files; its _SUCCESS marker was renamed to _FAILED_CHECK, so open_store refuses it (nothing was deleted):\n  " * shown)
+        end
         compared = v.compared
         verbose && println("Checked against the source files: $compared days equal.")
     end
