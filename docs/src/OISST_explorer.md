@@ -124,7 +124,7 @@ Long folder names are shortened in the middle with `…`. Opening one closes the
   (its folder, read only, the days it covers, or why there is none), the time-series source and date range, the running mean, the selected date and field, the map source,
   the polygon, the output folder and why it was chosen, the file name of the last export, a short sentence on what the series panel draws, and the full provenance text.
 - **Activity**: what happened in this session, newest first, as `HH:MM info|warn|refused message` (at most three lines per entry): exports (the file name only), a point selected (`Point selected: 154.875°W, 25.125°N`),
-  a polygon closed, reopened or cleared, warnings, refusals (a day or field the Zarr store cannot serve, a polygon series across 0°E or beyond the 160°W edge, a refused output folder)
+  a polygon closed, reopened or cleared, warnings, refusals (a day or field the Zarr store cannot serve, a polygon series across 0°E or beyond the edge of the map (20°E by default), a refused output folder)
   and changes of data or source. It does not record the pointer, the sliders or every date change. It keeps the last 50 entries in memory, all reachable by scrolling,
   and it is never written to the data snapshot.
 
@@ -214,8 +214,11 @@ The reader only knows this layout (`sst_30x30x30.zarr`); the other layouts are n
 
 ## Limits
 
-- The polygon series is refused for a polygon that crosses 0°E, and for one that crosses the edge of the map at 160°W (such a polygon also has no map mean).
-  The map mean works across 0°E.
+- The map shows 360° of longitude centred on `centre` (the keyword of `define_explorer` and `build_explorer`, in °E). The default, `-160`, shows -340° to 20°E, so the Pacific,
+  the Indian Ocean and the Atlantic are in one piece and the edge of the map is the meridian 20°E, through Africa. `centre = 20` puts the edge at 160°W, in the Pacific; `centre = 180`
+  shows 0° to 360° with the edge on Greenwich. Clicks, polygon vertices, the Location box and the labels are all in this frame (labels are wrapped to -180°…180°); the data and the file names keep 0°…360°E.
+- A polygon cannot cross the edge of the map (it is the edge of the drawing area), whatever the centre. The polygon series is also refused for a polygon that crosses 0°E, because the data
+  order breaks there (the polygon mean on the map works across 0°E); with `centre = 180` the edge is Greenwich and no polygon is split.
 - The polygon series and the single-cell series need a native Zarr store: see [Making a native Zarr store](@ref OISST-Explorer-zarr-store). A store is not updated in place: to add days, write a new one.
 - The static docs page is a snapshot (see above).
 - The *Activity* log is in the order things were written: when a source switch causes a clamp or a warning, the line *Map source: …* appears below (older than) that warning, although it caused it.

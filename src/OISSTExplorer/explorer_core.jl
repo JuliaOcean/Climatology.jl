@@ -1,6 +1,6 @@
 # Generic, dataset-independent logic of the interactive explorers: no Makie, no widgets, no data access.
 # The figure (`build_explorer`) keeps the Observables and calls these functions, then writes the result into them.
-#   * the display frame: data longitude 0-360 <-> display longitude -160...200 (centre 20E), the column order of the
+#   * the display frame: data longitude 0-360 <-> display longitude centre-180...centre+180 (default centre -160), the column order of the
 #     displayed grid, wrapped -180...180 labels, and the longitude / latitude ticks
 #   * resolve_range: the "Dates:" text -> full record, a day-index range, or an error message
 #   * PolyState and poly_*: polygon editing rules (add, close, undo, clear) and the status line text
@@ -17,7 +17,7 @@ module ExplorerCore
 
 using Dates
 
-export FRAME_CENTRE, FRAME_WEST, FRAME_EAST, data_to_display, display_to_data, display_path, display_order, to_display_order,
+export FRAME_CENTRE, FRAME_WEST, FRAME_EAST, frame_west, frame_east, edge_label, range_label, data_to_display, display_to_data, display_path, display_order, to_display_order,
        from_display_order, mask_spans, wrap180, lon_label, lat_label, lon_ticks, lat_ticks,
        resolve_range, PolyState, poly_add, poly_close, poly_undo, poly_clear, poly_text,
        point_in_polygon, polygon_simple, polygon_check, polygon_reason, polygon_mask, masked_mean, polygon_stat, polygon_stat_text,
@@ -28,21 +28,28 @@ export FRAME_CENTRE, FRAME_WEST, FRAME_EAST, data_to_display, display_to_data, d
 
 # ---- Display frame ----------------------------------------------------------------------------------
 
-# The data are on longitudes 0...360 (OISST: 0.125 ... 359.875 degE). The map shows the interval -160...200 degE, centred on
-# 20 degE, so that Africa and the Atlantic are in one piece and the edge of the map (the "seam", 160 degW = 200 degE) lies
-# in the Pacific. Everything the user sees or draws on the map (heatmap, contours, marker, polygon vertices, clicks, the
-# Location box, labels) is in this frame; labels are wrapped to -180...180. The data keep their own order: only the
-# columns of a field and a mask are rotated (display_order), and a longitude is converted with data_to_display /
-# display_to_data. A polygon cannot cross the seam (it is the edge of the drawing area); it may cross 0 degE.
-const FRAME_CENTRE = 20.0
-const FRAME_WEST, FRAME_EAST = FRAME_CENTRE - 180.0, FRAME_CENTRE + 180.0     # -160 and 200
+# The data are on longitudes 0...360 (OISST: 0.125 ... 359.875 degE). The map shows a window of 360 degrees centred on `centre`
+# (default FRAME_CENTRE = -160: the interval -340...20 degE, so the Pacific, the Indian Ocean and the Atlantic are not cut; the edge of
+# the map, the "seam", is the meridian 20 degE through Africa). Other centres are chosen with the `centre` keyword (20 gives
+# -160...200 degE, the seam in the Pacific; 180 gives 0...360, the seam on Greenwich). Everything the user sees or draws on the map
+# (heatmap, contours, marker, polygon vertices, clicks, the Location box, labels) is in this frame; labels are wrapped to -180...180.
+# The data keep their own order: only the columns of a field and a mask are rotated (display_order), and a longitude is converted
+# with data_to_display / display_to_data. A polygon cannot cross the seam (it is the edge of the drawing area). The data order itself
+# breaks at 0 degE, wherever that is on the map (see mask_spans).
+const FRAME_CENTRE = -160.0
+const FRAME_WEST, FRAME_EAST = FRAME_CENTRE - 180.0, FRAME_CENTRE + 180.0     # -340 and 20 (the default frame)
+
+"`frame_west(centre)`, `frame_east(centre)`: the edges of the display interval `[centre - 180, centre + 180)`."
+frame_west(centre = FRAME_CENTRE) = Float64(centre) - 180.0
+frame_east(centre = FRAME_CENTRE) = Float64(centre) + 180.0
 
 """
-    data_to_display(lon) -> Float64
+    data_to_display(lon; centre = FRAME_CENTRE) -> Float64
 
-Longitude (any range, degE) in the display interval `[-160, 200)`: `data_to_display(205) == -155`, `data_to_display(200) == -160`.
+Longitude (any range, degE) in the display interval `[centre - 180, centre + 180)`. With `centre = 20`:
+`data_to_display(205; centre = 20) == -155`, `data_to_display(200; centre = 20) == -160`.
 """
-data_to_display(lon) = mod(Float64(lon) - FRAME_WEST, 360.0) + FRAME_WEST
+data_to_display(lon; centre = FRAME_CENTRE) = (w = frame_west(centre); mod(Float64(lon) - w, 360.0) + w)
 
 """
     display_to_data(x) -> Float64
@@ -59,28 +66,28 @@ Longitude in `(-180, 180]`, the convention of the labels and of the Location box
 wrap180(lon) = (w = mod(Float64(lon) + 180.0, 360.0) - 180.0; w == -180.0 ? 180.0 : w)
 
 """
-    display_path(points) -> Vector{Tuple{Float64,Float64}}
+    display_path(points; centre = FRAME_CENTRE) -> Vector{Tuple{Float64,Float64}}
 
 A path of data `(lon, lat)` points (a box outline, a marker) in the display frame. The points are shifted by one common amount
 (that of their mean longitude), so an outline that touches the seam stays in one piece instead of jumping across the map.
 A single point is simply converted by `data_to_display`.
 """
-function display_path(points)
+function display_path(points; centre = FRAME_CENTRE)
     isempty(points) && return Tuple{Float64,Float64}[]
     cx = sum(p -> Float64(p[1]), points) / length(points)
-    sh = data_to_display(cx) - cx
+    sh = data_to_display(cx; centre) - cx
     return [(Float64(p[1]) + sh, Float64(p[2])) for p in points]
 end
 
 """
-    display_order(lon) -> (perm, lon_display)
+    display_order(lon; centre = FRAME_CENTRE) -> (perm, lon_display)
 
 For the longitudes `lon` of a data grid (any order): the permutation that puts the columns in display order and the
-display longitudes in that order (ascending, from -160). For the OISST grid the columns 801:1440 (200.125 ... 359.875 degE)
-come first, as -159.875 ... -0.125, then 1:800.
+display longitudes in that order (ascending, from `centre - 180`). For the OISST grid and `centre = 20` the columns 801:1440
+(200.125 ... 359.875 degE) come first, as -159.875 ... -0.125, then 1:800.
 """
-function display_order(lon)
-    x = data_to_display.(lon); perm = sortperm(x)
+function display_order(lon; centre = FRAME_CENTRE)
+    x = data_to_display.(lon; centre); perm = sortperm(x)
     return perm, x[perm]
 end
 
@@ -94,17 +101,23 @@ function from_display_order(A::AbstractArray, perm)
 end
 
 """
-    mask_spans(mask, lon_display, at = 0.0) -> Bool
+    mask_spans(mask, lon_display, at = data_to_display(0.0)) -> Bool
 
 `true` when the `(lon, lat)` mask, in display order with the display longitudes `lon_display`, has cells on both sides of the
-longitude `at`: with `at = 0` the mask crosses Greenwich, so it is not one block of the data columns.
+display longitude `at`. The default `at` is where 0 degE is on the map (`data_to_display(0.0; centre)`: pass it for another
+centre): the mask then crosses Greenwich, so it is not one block of the data columns. With a centre of 180 degE, 0 degE is the
+west edge, and no mask spans it.
 """
-function mask_spans(mask, lon_display, at = 0.0)
+function mask_spans(mask, lon_display, at = data_to_display(0.0))
     k = searchsortedfirst(lon_display, at)
     return any(@view mask[1:k-1, :]) && any(@view mask[k:end, :])
 end
 
 _num(x; digits = 2) = (r = round(Float64(x); digits = digits); r == round(r) ? string(Int(round(r))) : string(r))
+
+# Wording that names the edge of the map for a centre: "160°W" (the edge, wrapped) and "-160°…200°E" (the interval).
+edge_label(centre) = lon_label(frame_east(centre))
+range_label(centre) = string(_num(frame_west(centre)), "°…", _num(frame_east(centre)), "°E")
 
 """
     lon_label(lon; digits = 2) -> String
@@ -220,15 +233,15 @@ poly_undo(s::PolyState) =
 poly_clear(s::PolyState{T}) where {T} = PolyState(T[], false, "")
 
 # Status line under the polygon buttons.
-function poly_text(s::PolyState)
+function poly_text(s::PolyState; centre = FRAME_CENTRE)
     n = length(s.verts)
     state = n == 0 ? "no vertices" : string(n, n == 1 ? " vertex, " : " vertices, ", s.closed ? "closed" : "open")
-    return string(state, isempty(s.note) ? "; no crossing of the 160°W edge" : "; " * s.note)
+    return string(state, isempty(s.note) ? "; no crossing of the $(edge_label(centre)) edge" : "; " * s.note)
 end
 
 # ---- Polygon statistic ------------------------------------------------------------------------------
-# Geometry in map (display) coordinates (x = longitude °E in -160...200, y = latitude °N). Vertices are the user's vertices
-# only (the first one is never repeated at the end). A polygon may cross 0°E but not the edge of the map (160°W), which a
+# Geometry in map (display) coordinates (x = longitude °E in the display interval, y = latitude °N). Vertices are the user's vertices
+# only (the first one is never repeated at the end). A polygon may cross 0°E but not the edge of the map (the seam), which a
 # drawing cannot do; a polygon that crosses itself is rejected, because its inside is then ambiguous.
 
 _xy(verts) = [(Float64(v[1]), Float64(v[2])) for v in verts]
@@ -282,27 +295,27 @@ function polygon_simple(verts)
 end
 
 """
-    polygon_check(verts, closed) -> Symbol
+    polygon_check(verts, closed; centre = FRAME_CENTRE) -> Symbol
 
 `:ok`, or why no statistic can be computed: `:no_polygon` (no vertex), `:too_few` (fewer than 3 vertices), `:open`
-(not closed yet), `:outside_range` (a vertex outside the map, -160...200 °E or ±90 °N: no crossing of the 160°W edge) or `:self_intersecting`.
+(not closed yet), `:outside_range` (a vertex outside the map, `centre - 180 ... centre + 180` °E or ±90 °N: no crossing of the edge) or `:self_intersecting`.
 """
-function polygon_check(verts, closed)
+function polygon_check(verts, closed; centre = FRAME_CENTRE)
     isempty(verts) && return :no_polygon
     length(verts) < 3 && return :too_few
     closed || return :open
-    any(v -> !(FRAME_WEST <= v[1] <= FRAME_EAST && -90 <= v[2] <= 90), verts) && return :outside_range
+    any(v -> !(frame_west(centre) <= v[1] <= frame_east(centre) && -90 <= v[2] <= 90), verts) && return :outside_range
     return polygon_simple(verts) ? :ok : :self_intersecting
 end
 
 """
-    polygon_reason(status) -> String
+    polygon_reason(status; centre = FRAME_CENTRE) -> String
 
 A short phrase for a `polygon_check` status other than `:ok` ("press Close first", ...), for messages that start with the
 name of what could not be done.
 """
-polygon_reason(s::Symbol) = s === :no_polygon ? "no polygon drawn" : s === :too_few ? "needs 3 or more points" :
-    s === :open ? "press Close first" : s === :outside_range ? "points beyond the map, -160°…200°E (no crossing of the 160°W edge)" :
+polygon_reason(s::Symbol; centre = FRAME_CENTRE) = s === :no_polygon ? "no polygon drawn" : s === :too_few ? "needs 3 or more points" :
+    s === :open ? "press Close first" : s === :outside_range ? "points beyond the map, $(range_label(centre)) (no crossing of the $(edge_label(centre)) edge)" :
     s === :self_intersecting ? "the polygon crosses itself" : string(s)
 
 """
@@ -341,14 +354,14 @@ function masked_mean(mask, lat, field)
 end
 
 """
-    polygon_stat(verts, closed, lon, lat, field; mask = nothing) -> (status, mean, n_valid, n_inside)
+    polygon_stat(verts, closed, lon, lat, field; mask = nothing, centre = FRAME_CENTRE) -> (status, mean, n_valid, n_inside)
 
 The area-weighted mean of the plotted `field` (`size = (length(lon), length(lat))`) inside the polygon. `status` is
 `:ok`, a `polygon_check` reason, or `:no_valid_cells` (no cell centre inside, or every cell inside is missing).
 `mask` may be passed when it was already computed for the same polygon.
 """
-function polygon_stat(verts, closed, lon, lat, field; mask = nothing)
-    status = polygon_check(verts, closed)
+function polygon_stat(verts, closed, lon, lat, field; mask = nothing, centre = FRAME_CENTRE)
+    status = polygon_check(verts, closed; centre)
     status === :ok || return (status = status, mean = NaN, n_valid = 0, n_inside = 0)
     m = mask === nothing ? polygon_mask(lon, lat, verts) : mask
     r = masked_mean(m, lat, field)
@@ -356,17 +369,17 @@ function polygon_stat(verts, closed, lon, lat, field; mask = nothing)
 end
 
 """
-    polygon_stat_text(st, date, field, units; signed = false) -> String
+    polygon_stat_text(st, date, field, units; signed = false, centre = FRAME_CENTRE) -> String
 
 Three lines for the label under the polygon controls: the value, the date and field it belongs to, and the cell
 count; or the reason there is no value. `signed` writes a `+` before positive values (anomalies).
 """
-function polygon_stat_text(st, date, field, units; signed = false)
+function polygon_stat_text(st, date, field, units; signed = false, centre = FRAME_CENTRE)
     s = st.status
     s === :no_polygon && return "Polygon mean: no polygon drawn.\nDraw polygon, click the map, then Close."
     s === :too_few && return "Polygon mean: needs 3 or more points."
     s === :open && return "Polygon mean: press Close to compute it."
-    s === :outside_range && return "Polygon mean: not computed.\nPoints beyond the map (-160°…200°E): no crossing of the 160°W edge."
+    s === :outside_range && return "Polygon mean: not computed.\nPoints beyond the map ($(range_label(centre))): no crossing of the $(edge_label(centre)) edge."
     s === :self_intersecting && return "Polygon mean: not computed.\nThe polygon crosses itself."
     s === :no_valid_cells && return st.n_inside == 0 ?
         "Polygon mean: no grid cell centre inside.\n$date, $field" :
@@ -996,9 +1009,9 @@ toggle_mode(current::Symbol, which::Symbol) = current === which ? :none : which
 click_action(mode::Symbol) = mode === :polygon ? :add_vertex : mode === :point ? :propose_point : :nothing
 
 # A clicked map position (x = display longitude, any range; y = latitude) becomes the proposed location, in the display
-# frame: longitude in [-160, 200), latitude kept inside ±89 (the OISST grid has no cells at the poles). The ring is drawn
+# frame: longitude in [centre - 180, centre + 180), latitude kept inside ±89 (the OISST grid has no cells at the poles). The ring is drawn
 # there, and selecting the location converts it to the data longitude (display_to_data).
-propose_point(p) = (data_to_display(p[1]), clamp(p[2], -89.0, 89.0))
+propose_point(p; centre = FRAME_CENTRE) = (data_to_display(p[1]; centre), clamp(p[2], -89.0, 89.0))
 
 const POINT_HINT = "Select point: click the map first, then Accept (or type a location and press Go)."
 
@@ -1077,15 +1090,15 @@ series_quantity(shown) = shown === :anom ? NAME_ANOM_DAILY : shown === :sst ? NA
 
 """
     provenance_text(; mode = "", map_variable = "", map_source = "", map_date = nothing, series = "", series_shown = nothing,
-                    reference = "1992–2011", version = "") -> String
+                    reference = "1992–2011", version = "", centre = FRAME_CENTRE) -> String
 
 The provenance text (the Details group, the snapshot's `meta`): where the data come from and how each plotted quantity is made, as short facts
 joined by "  |  ". Empty facts are left out. `mode` is "local" or "demo" (or ""), `map_source` and `series` are plain
 descriptions ("Zarr store", "native 0.25° cell"), `series_shown` is `:anom`, `:sst`, `:both` or `nothing` (no series yet),
-`version` the Climatology.jl version text. The display frame is always named.
+`version` the Climatology.jl version text. The display frame (centre and edge) is always named.
 """
 function provenance_text(; mode = "", map_variable = "", map_source = "", map_date = nothing, series = "", series_shown = nothing,
-                         reference = "1992–2011", version = "")
+                         reference = "1992–2011", version = "", centre = FRAME_CENTRE)
     parts = String[]
     mode == "local" && push!(parts, "Data: local OISST files (read only)")
     mode == "demo" && push!(parts, "Data: temporary demo files (a few recent days)")
@@ -1102,7 +1115,7 @@ function provenance_text(; mode = "", map_variable = "", map_source = "", map_da
         push!(parts, s)
     end
     isempty(reference) || push!(parts, "Reference period $reference")
-    push!(parts, "Map centred on 20°E, edge at 160°W")
+    push!(parts, "Map centred on $(lon_label(centre)), edge at $(edge_label(centre))")
     isempty(version) || push!(parts, version)
     return join(parts, "  |  ")
 end

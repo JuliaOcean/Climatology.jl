@@ -36,15 +36,15 @@ end
     P = ExplorerCore.PolyState{Tuple{Float32,Float32}}
     pt(x, y) = (Float32(x), Float32(y))
     s = P()
-    @test isempty(s.verts) && !s.closed; @test poly_text(s) == "no vertices; no crossing of the 160°W edge"
+    @test isempty(s.verts) && !s.closed; @test poly_text(s) == "no vertices; no crossing of the 20°E edge"
     s1 = poly_add(s, pt(1, 1)); @test s.verts == []                              # the old state is untouched
-    @test poly_text(s1) == "1 vertex, open; no crossing of the 160°W edge"
-    s2 = poly_add(s1, pt(2, 1)); @test poly_text(s2) == "2 vertices, open; no crossing of the 160°W edge"
+    @test poly_text(s1) == "1 vertex, open; no crossing of the 20°E edge"
+    s2 = poly_add(s1, pt(2, 1)); @test poly_text(s2) == "2 vertices, open; no crossing of the 20°E edge"
     c = poly_close(s2); @test !c.closed; @test c.note == "need 3+ vertices to close"
     @test poly_text(c) == "2 vertices, open; need 3+ vertices to close"
     s3 = poly_add(c, pt(2, 2)); @test s3.note == "" && length(s3.verts) == 3        # adding clears the hint
     c3 = poly_close(s3); @test c3.closed; @test c3.note == ""; @test c3.verts == s3.verts   # no repeated first vertex
-    @test poly_text(c3) == "3 vertices, closed; no crossing of the 160°W edge"
+    @test poly_text(c3) == "3 vertices, closed; no crossing of the 20°E edge"
     cc = poly_close(c3); @test cc.closed; @test cc.verts == c3.verts                # closing twice changes nothing
     a = poly_add(c3, pt(5, 5)); @test a.closed; @test a.verts == c3.verts; @test a.note == "closed: Undo reopens it"
     u = poly_undo(c3); @test !u.closed; @test length(u.verts) == 2; @test u.note == ""   # undo reopens and removes one vertex
@@ -70,7 +70,7 @@ end
     @test toggle_mode(:polygon, :point) === :point; @test toggle_mode(:polygon, :polygon) === :none
     @test click_action(:none) === :nothing                    # outside a mode a click does nothing
     @test click_action(:point) === :propose_point; @test click_action(:polygon) === :add_vertex
-    @test propose_point((205.3, 25.0))[1] ≈ -154.7 && propose_point((205.3, 25.0))[2] == 25.0   # display frame [-160, 200)
+    @test propose_point((205.3, 25.0))[1] ≈ -154.7 && propose_point((205.3, 25.0))[2] == 25.0   # display frame [-340, 20)
     @test propose_point((-155.0, 25.0))[1] ≈ -155.0           # already in the frame
     @test propose_point((365.0, 0.0))[1] ≈ 5.0                # wrapped into the frame
     @test propose_point((10.0, 95.0)) == (10.0, 89.0); @test propose_point((10.0, -95.0)) == (10.0, -89.0)
@@ -112,7 +112,8 @@ end
     @test polygon_check(sq, false) === :open; @test polygon_check(sq, true) === :ok
     @test polygon_check([(350.0, 0.0), (370.0, 0.0), (360.0, 10.0)], true) === :outside_range    # the 0°/360° seam
     @test polygon_check([(-10.0, 0.0), (10.0, 0.0), (0.0, 10.0)], true) === :ok                    # across 0°E is valid in the display frame
-    @test polygon_check([(-170.0, 0.0), (-150.0, 0.0), (-160.0, 10.0)], true) === :outside_range   # a vertex beyond the 160°W edge
+    @test polygon_check([(-350.0, 0.0), (-330.0, 0.0), (-340.0, 10.0)], true) === :outside_range   # a vertex beyond the 20°E edge (the window is -340...20)
+    @test polygon_check([(-170.0, 0.0), (-150.0, 0.0), (-160.0, 10.0)], true; centre = 20.0) === :outside_range   # the old frame, -160...200: beyond the 160°W edge
     @test polygon_check([(0.0, 0.0), (10.0, 10.0), (10.0, 0.0), (0.0, 10.0)], true) === :self_intersecting
     # mask: dimensions, coordinates, edges. 1° grid with centres at .5
     lon = collect(0.5:1.0:359.5); lat = collect(-89.5:1.0:89.5)
@@ -142,12 +143,12 @@ end
     @test_throws DimensionMismatch masked_mean(trues(3, 2), la, f)
     # a field with a constant value: the mean is that value whatever the weights
     lon1 = collect(0.5:1.0:359.5); lat1 = collect(-89.5:1.0:89.5)
-    c = fill(2.5f0, 360, 180); st = polygon_stat([(100.0, -40.0), (140.0, -40.0), (140.0, 30.0), (100.0, 30.0)], true, lon1, lat1, c)
+    c = fill(2.5f0, 360, 180); st = polygon_stat([(100.0, -40.0), (140.0, -40.0), (140.0, 30.0), (100.0, 30.0)], true, lon1, lat1, c; centre = 180.0)   # lon1 is 0...360, the window of centre 180
     @test st.status === :ok; @test st.mean ≈ 2.5; @test st.n_valid == st.n_inside == 40 * 70
     # a known gradient in latitude (value = latitude): the cos(lat)-weighted mean over a symmetric band is 0
     grad = Float32[la_ for _ in lon1, la_ in lat1]
-    st = polygon_stat([(0.0, -30.0), (50.0, -30.0), (50.0, 30.0), (0.0, 30.0)], true, lon1, lat1, grad); @test abs(st.mean) < 1e-4
-    st = polygon_stat([(0.0, 10.0), (50.0, 10.0), (50.0, 30.0), (0.0, 30.0)], true, lon1, lat1, grad)
+    st = polygon_stat([(0.0, -30.0), (50.0, -30.0), (50.0, 30.0), (0.0, 30.0)], true, lon1, lat1, grad; centre = 180.0); @test abs(st.mean) < 1e-4
+    st = polygon_stat([(0.0, 10.0), (50.0, 10.0), (50.0, 30.0), (0.0, 30.0)], true, lon1, lat1, grad; centre = 180.0)
     w = cosd.(lat1[101:120]); @test st.mean ≈ sum(w .* lat1[101:120]) / sum(w) atol = 1e-5       # centres 10.5 … 29.5
     # statuses
     @test polygon_stat(sq, false, lon1, lat1, c).status === :open
@@ -176,7 +177,7 @@ end
     @test startswith(t, "Polygon mean: -0.5 degC\n2026-12-03, SST anomaly\n"); @test occursin("16 of 16 cells valid", t)
     @test startswith(polygon_stat_text(polygon_stat(sqv, true, lon1, lat1, c .+ 1f0), Date(2026, 12, 3), "SST", "degC"; signed = true), "Polygon mean: +3.5 degC")
     @test !occursin("+", polygon_stat_text(polygon_stat(sqv, true, lon1, lat1, c .+ 1f0), Date(2026, 12, 3), "SST", "degC"))
-    for (s_, frag) in ((:no_polygon, "no polygon"), (:too_few, "3 or more"), (:open, "Close"), (:outside_range, "160°W edge"),
+    for (s_, frag) in ((:no_polygon, "no polygon"), (:too_few, "3 or more"), (:open, "Close"), (:outside_range, "20°E edge"),
                        (:self_intersecting, "crosses itself"))
         @test occursin(frag, polygon_stat_text((status = s_, mean = NaN, n_valid = 0, n_inside = 0), Date(2026, 1, 1), "x", "u"))
     end

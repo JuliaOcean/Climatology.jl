@@ -18,7 +18,9 @@ using .AppFixtures
 # (It used to be `length(h) == 86`.)
 const HANDLE_NAMES = (:activity, :anom_level, :anom_level_box, :apply_range!, :ax_sst, :ax_ts, :box_xy, :clamping, :class_menu, :classify, :controls, :cursor_text, :day_live, :day_slider, :density_two, :details_text, :extremes_on, :go_btn, :group_btns, :last_export, :loc_box, :map_loaded, :map_shown, :map_source, :map_sources, :map_status, :map_used, :mode_menu, :nday, :nday_menu, :notice!, :open_group, :ov, :pdf1, :pdf2, :poly_series_btn, :poly_series_busy, :poly_stat_text, :range_box, :raw_series, :refusal, :req_xy, :sel_variable, :select_at!, :select_epoch, :series_col, :series_desc, :series_insert_obs, :series_kind, :series_menu, :series_mode, :series_pts, :series_shown, :series_source, :series_tag, :series_title, :series_where, :sst_level, :sst_level_box, :sst_pts, :tools, :var_menu, :view_range, :zarr_cov)
 
-build(; kw...) = build_explorer(; app_kwargs(; kw...)..., jld2 = Climatology.JLD2)
+# The geometry in these tests (clicks, polygon vertices, display longitudes such as 150 or 205) was written for the map centred on 20 degE
+# (-160...200). They build with centre = 20 unless a test says otherwise; the default centre (-160) and 180 have their own testsets at the end.
+build(; centre = 20.0, kw...) = build_explorer(; app_kwargs(; kw...)..., jld2 = Climatology.JLD2, centre = centre)
 messages(h) = [e.message for e in h.activity[]]                  # newest first
 
 const GROUPS = ["Map", "Series", "Selection", "Analysis / overlays", "Export", "Details", "Activity"]
@@ -766,5 +768,31 @@ inset_texts(h) = [only(p.text[]) for p in h.ax_ts.scene.plots if p isa Makie.Tex
         else
             @test shown == longest
         end
+    end
+end
+
+@testset "the centre of the map: default, 20 and 180" begin
+    DEF = ExplorerCore.FRAME_CENTRE
+    @test DEF == -160.0
+    for (c, label) in ((DEF, "default"), (20.0, "20"), (180.0, "180"))
+        app = c == 20.0 ? build() : c == DEF ? build_explorer(; app_kwargs()..., jld2 = Climatology.JLD2) : build(centre = c); h = app.handles
+        w, e = ExplorerCore.frame_west(c), ExplorerCore.frame_east(c)
+        @test h.centre == c
+        fl = app.ax_map.finallimits[]; @test fl.origin[1] ≈ w && fl.origin[1] + fl.widths[1] ≈ e && fl.origin[2] ≈ -90 && fl.widths[2] ≈ 180   # the view is the whole window
+        @test h.req_xy[] == Point2f(ExplorerCore.data_to_display(205.125; centre = c), 25.125)                 # the startup marker, in the frame
+        @test occursin("Map centred on $(ExplorerCore.lon_label(c)), edge at $(ExplorerCore.lon_label(e))", h.details_text[])
+        @test occursin("Map centred on $(ExplorerCore.lon_label(c))", h.provenance[])
+        # a typed location is a data longitude; the marker follows in the frame, and the location box reads -180...180
+        h.select_at!(100.3, 40.2)
+        @test h.req_xy[] == Point2f(ExplorerCore.data_to_display(100.375; centre = c), 40.125) && h.loc_box.displayed_string[] == "100.375, 40.125"
+        # polygon: a vertex outside the window is refused with the wording of this frame; one inside gives a mean
+        h.tools.poly_closed[] = false; h.tools.poly_verts[] = Point2f[(e + 5, 20), (e + 20, 20), (e + 20, 30)]; h.tools.poly_closed[] = true
+        @test startswith(h.poly_stat_text[], "Polygon mean: not computed.\nPoints beyond the map") && occursin("$(ExplorerCore.lon_label(e)) edge", h.poly_stat_text[])
+        x0 = ExplorerCore.data_to_display(100.0; centre = c)
+        h.tools.poly_closed[] = false; h.tools.poly_verts[] = Point2f[(x0, 20), (x0 + 10, 20), (x0 + 10, 30)]; h.tools.poly_closed[] = true
+        @test occursin("cells valid", h.poly_stat_text[]) && !occursin("not computed", h.poly_stat_text[])
+        # the status line under the polygon buttons names this frame's edge
+        stat = only(filter(b -> b isa Makie.Label && occursin("no crossing of the", b.text[]), app.fig.content))
+        @test occursin("no crossing of the $(ExplorerCore.edge_label(c)) edge", stat.text[])
     end
 end

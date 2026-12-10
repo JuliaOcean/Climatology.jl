@@ -311,13 +311,13 @@ row heights.
 One mode is active at a time (`:none`, `:point`, `:polygon`; the rules are in ExplorerCore). A left click on the map
 does nothing outside a mode. In point mode a click only *proposes* a location (a ring on the map, `pending_xy`);
 Accept calls `on_accept(lon, lat)` and clears the proposal, or writes a hint to the Observable `status` when
-nothing is proposed. In polygon mode a click adds a vertex (map = display coordinates, -160...200 degE, see ExplorerCore's display frame).
+nothing is proposed. In polygon mode a click adds a vertex (map = display coordinates, `centre - 180 ... centre + 180` degE, see ExplorerCore's display frame).
 
 Returns `(mode, pending_xy, poly_verts, poly_closed, poly_note)`, all Observables. Reacting to a proposal (for
 instance showing it in a location box) is up to the caller: listen to `pending_xy`, where empty means "no
 proposal" (also after Accept or when the mode is left).
 """
-function add_selection_tools!(fig, ax, grid; status, on_accept, fs = 10, hgt = 18)
+function add_selection_tools!(fig, ax, grid; status, on_accept, fs = 10, hgt = 18, centre = ExplorerCore.FRAME_CENTRE)
     mode = Observable(:none)
     pending_xy = Observable(Point2f[])
     poly_verts = Observable(Point2f[]); poly_closed = Observable(false); poly_note = Observable("")
@@ -344,7 +344,7 @@ function add_selection_tools!(fig, ax, grid; status, on_accept, fs = 10, hgt = 1
     poly_close_btn = btn(row_poly[1, 2], "Close", 46); poly_undo_btn = btn(row_poly[1, 3], "Undo", 46)
     poly_clear_btn = btn(row_poly[1, 4], "Clear", 46)
     Makie.colgap!(row_poly, 5)
-    note_text = lift((v, c, n) -> ExplorerCore.poly_text(ExplorerCore.PolyState(v, c, n)), poly_verts, poly_closed, poly_note)
+    note_text = lift((v, c, n) -> ExplorerCore.poly_text(ExplorerCore.PolyState(v, c, n); centre), poly_verts, poly_closed, poly_note)
     Makie.Label(grid[3, 1:3], note_text; fontsize = 9, halign = :left, justification = :left, tellwidth = false)
     # Modes: the buttons toggle; the active mode's button reads "Click map…" and is coloured
     on(_ -> (mode[] = ExplorerCore.toggle_mode(mode[], :polygon)), poly_btn.clicks)
@@ -378,7 +378,7 @@ function add_selection_tools!(fig, ax, grid; status, on_accept, fs = 10, hgt = 1
             if act === :add_vertex
                 poly_set!(ExplorerCore.poly_add(poly_state(), Point2f(p[1], p[2])))
             elseif act === :propose_point
-                lon, lat = ExplorerCore.propose_point(p)
+                lon, lat = ExplorerCore.propose_point(p; centre)
                 pending_xy[] = [Point2f(lon, lat)]
             end
         end
