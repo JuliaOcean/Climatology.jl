@@ -113,6 +113,8 @@ function _register_hints()
                 print(io, "\n`build_explorer` needs Makie: load a backend first (`using WGLMakie` or `using CairoMakie`).")
             elseif exc.f === OISSTNative.open_store
                 print(io, "\n`open_store` needs Zarr: load it first (`using Zarr`).")
+            elseif exc.f === OISSTNative.write_store
+                print(io, "\n`write_store` needs Zarr: load it first (`using Zarr`); reading the daily files also needs NCDatasets (`using NCDatasets`).")
             end
         end
     end

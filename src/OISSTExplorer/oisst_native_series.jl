@@ -203,4 +203,71 @@ function manifest_text(plan)
     return String(take!(io))
 end
 
+"""
+    write_store(; data_path, store_dir, start = Date(1982, 1, 1), stop = nothing, verbose = true, read_day = <NCDatasets reader>) -> NamedTuple
+
+Build a native store (what [`open_store`](@ref) reads) from the daily OISST files in `data_path` (read only): `store_dir/$STORE_NAME` (raw `Int16`,
+`(1440, 720, ntime)`, chunks `(30, 30, 30)`, Zarr v2, blosc lz4) and `store_dir/$MANIFEST_NAME`, for the days that [`plan_days`](@ref) finds from `start` to `stop`.
+Needs Zarr (`using Zarr`) and, to read the files, NCDatasets (`using NCDatasets`); the method lives in the extension `ClimatologyZarrExt`.
+
+`store_dir` must not exist or must be empty, and must not be `data_path` or inside it (also through links); see [`check_store_dir`](@ref). Nothing is ever deleted or
+overwritten. The array is written to `$STORE_NAME.partial`, 30 days at a time, and each file is checked first ([`check_source_day`](@ref)). Only after the last day are
+`_SUCCESS` written, the folder renamed and `$MANIFEST_NAME` written, in that order, so a run that stops leaves a folder that `open_store` refuses.
+
+`read_day(path)` returns `(raw, fill, scale, offset)` for one daily file: `raw` the `(1440, 720)` raw `Int16` array and the three attributes of `sst`. The default reads the
+files through `Climatology.read_Dataset` (NCDatasets); a test can pass a fake. Returns `(store_path, manifest_path, ndays, first, last, gaps, preliminary, bytes)`.
+"""
+function write_store end   # the method is in ClimatologyZarrExt (loaded with Zarr)
+
+"""
+    check_store_dir(store_dir, data_path)
+
+Throws `ArgumentError` unless `store_dir` can receive a new store: it must not exist or be an empty folder, and neither it nor its nearest existing parent may
+resolve (links followed) to `data_path` or a place inside it. A folder that holds an unfinished `$STORE_NAME.partial` of an earlier run is refused with a message that says so.
+Reads the file system, writes nothing.
+"""
+function check_store_dir(store_dir::AbstractString, data_path::AbstractString)
+    sd = abspath(store_dir)
+    real = _resolve(sd)
+    dp = realpath(data_path)
+    (real == dp || startswith(real, joinpath(dp, ""))) &&
+        throw(ArgumentError("the store folder $sd is the OISST data folder or inside it; choose another folder (the data folder is read only)"))
+    if ispath(sd)
+        isdir(sd) || throw(ArgumentError("the store folder $sd exists and is not a folder"))
+        if !isempty(readdir(sd))
+            isdir(joinpath(sd, STORE_NAME * ".partial")) &&
+                throw(ArgumentError("the store folder $sd holds an unfinished store ($STORE_NAME.partial) of an earlier run; nothing was deleted, choose a new folder"))
+            throw(ArgumentError("the store folder $sd is not empty; choose a new or empty folder (an existing store is never overwritten)"))
+        end
+    end
+    return nothing
+end
+
+# The path with links followed as far as it exists (a folder that is still to be created is resolved from its nearest existing parent).
+function _resolve(p::AbstractString)
+    rest = String[]
+    while !ispath(p)
+        islink(p) && throw(ArgumentError("$p is a link that leads nowhere"))
+        parent = dirname(p)
+        parent == p && break
+        pushfirst!(rest, basename(p)); p = parent
+    end
+    return joinpath(realpath(p), rest...)
+end
+
+"""
+    check_source_day(r)
+
+Throws `ArgumentError` unless `r = (raw, fill, scale, offset)`, as read from one daily file, matches what the reader decodes: `raw` a `(1440, 720)` `Int16` array,
+`fill == $RAW_FILL`, `scale` equal to $SCALE (to 1e-6: the files store it as a `Float32`) and `offset == $OFFSET`.
+"""
+function check_source_day(r)
+    eltype(r.raw) == Int16 || throw(ArgumentError("expected raw Int16 sst, found $(eltype(r.raw))"))
+    size(r.raw) == (NLON, NLAT) || throw(ArgumentError("expected sst of size ($NLON, $NLAT), found $(size(r.raw))"))
+    r.fill == RAW_FILL || throw(ArgumentError("expected _FillValue $RAW_FILL, found $(r.fill)"))
+    isapprox(r.scale, SCALE; atol = 1e-6) || throw(ArgumentError("expected scale_factor $SCALE, found $(r.scale)"))
+    r.offset == OFFSET || throw(ArgumentError("expected add_offset $OFFSET, found $(r.offset)"))
+    return nothing
+end
+
 end # module
