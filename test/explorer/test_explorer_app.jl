@@ -3,7 +3,7 @@
 # The fakes are in test_fixtures.jl (`AppFixtures.app_kwargs`): 9 file days 2020-01-28 to 2020-02-05, a fake Zarr store that ends on 2020-02-02, and the real
 # 1440 x 720 grid. The Zarr map of time index t is 9 + t, the climatology of month m is m, so the anomaly map of 2020-02-02 (index 6, February) is 15 - 2 = 13.
 # A first build takes about 20 s (compilation), the next ones under a second, so each group of tests builds once and reuses the figure.
-# What only a browser can show (mouse events, pixel widths, Pluto's reactivity) is not here: see SMOKE_CHECKLIST.md.
+# What only a browser can show (mouse events, pixel widths, Pluto's reactivity) is not here: see test/explorer/SMOKE_CHECKLIST.md.
 using Test, Dates, CairoMakie, NCDatasets
 using CairoMakie.Makie
 CairoMakie.activate!()

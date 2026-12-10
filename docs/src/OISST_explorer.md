@@ -5,7 +5,7 @@ An interactive explorer for NOAA's daily OISST v2.1 sea surface temperature (1/4
 (interactive with [WGLMakie](https://docs.makie.org/stable/explanations/backends/wglmakie)):
 a map, a time series, a density panel, a date slider and a column of controls.
 
-The code is part of the package (`Climatology.OISSTExplorer`, experimental in 0.x; the figure and the Zarr reader are package extensions that load with Makie and Zarr).
+The code is part of the package (`Climatology.OISSTExplorer`, experimental in 0.x; the figure and the Zarr reader and writer are package extensions that load with Makie and Zarr).
 
 ## Dashboard preview
 
@@ -48,7 +48,7 @@ r.figure
 | `data_path` | folder of daily OISST files (`YYYYMM/oisst-avhrr-v02r01.YYYYMMDD.nc`) and the file list `oisst_whole_file_list.csv`. **Read only**: the explorer never writes there. It is an error if the folder has no daily files. |
 | `stats_path` | folder with the statistics `lowres_oisst_sst_10.0.csv` and `OISST_mean_monthly_1992_2011.nc`, as given by `Climatology.downloads.OISST_stats_download()`. Read only. |
 | `output_dir` | the folder under which exports are written (`output_dir/exports`, see [Exports](@ref OISST-Explorer-exports) below). Nothing is created until you export. |
-| `zarr_path` | optional folder of a prebuilt native Zarr store of the full record (`manifest.csv`, `sst_30x30x30.zarr`). Read only. It gives the series of a single 0.25° cell and the polygon series. Without it, or if the folder cannot be opened, the series are 10° box means and the reason is in *Activity*. |
+| `zarr_path` | optional folder of a prebuilt native Zarr store of the full record (`manifest.csv`, `sst_30x30x30.zarr`; [how to make one](@ref OISST-Explorer-zarr-store)). Read only. It gives the series of a single 0.25° cell and the polygon series. Without it, or if the folder cannot be opened, the series are 10° box means and the reason is in *Activity*. |
 
 `define_explorer` does **not** read `ENV["OISST_PATH"]` or `ENV["OISST_ZARR_OUT"]`, and it downloads nothing: getting the daily files is up to you
 (`SST_processing.download_files(path = ..., short_demo = true)` fetches about 30 recent days, as the documentation build does). The arguments
@@ -143,11 +143,80 @@ one of the data folders (links are resolved), and an export then writes nothing 
 The snapshot is a plain JLD2 file (series, map, selection, polygon, display settings, and a `meta` section with `schema_version = 1`
 and the provenance); read it with `JLD2.load(file, "meta")`. There is no reader function in the package.
 
+## [Making a native Zarr store](@id OISST-Explorer-zarr-store)
+
+The single-cell series and the polygon series read a native store: the whole daily record of `sst` as one chunked array, so that the series of one 0.25° cell is 547 chunk reads for the full
+record (16,407 days in chunks of 30 days) instead of opening 16,407 files. The package can build it from the daily files you already have (`write_store`) and check it (`verify_store`). Both are
+experimental, like the rest of `Climatology.OISSTExplorer`.
+
+```julia
+using Climatology, Zarr, NCDatasets          # Zarr writes the store, NCDatasets reads the daily files
+Native = Climatology.OISSTExplorer.OISSTNative
+
+r = Native.write_store(;
+    data_path = "path/to/OISST",             # daily files YYYYMM/oisst-avhrr-v02r01.YYYYMMDD.nc, read only
+    store_dir = "path/to/new/store",         # must not exist, or be empty
+    # start = Date(1982, 1, 1), stop = nothing,   # the days to include (default: everything found from 1982)
+)
+r.ndays, r.first, r.last, r.gaps, r.preliminary   # what went in; r.bytes is the size on disk
+
+Native.verify_store("path/to/new/store"; data_path = "path/to/OISST")   # compare with the files again, later, at any time
+```
+
+Then pass `zarr_path = "path/to/new/store"` to `define_explorer`.
+
+**What it makes.** `store_dir/manifest.csv` and `store_dir/sst_30x30x30.zarr`. The array holds the raw packed `Int16` values of the files (not decoded temperatures),
+in the order longitude, latitude, time, `(1440, 720, ntime)`, with chunks of 30 × 30 × 30 (Zarr format 2, blosc lz4). The fill code (−999) and the scale (0.01, offset 0) are
+attributes of the array (`.zattrs`) and are applied by the reader. `manifest.csv` has one row per day (`time_index,date,filename,is_preliminary`) and **is the time axis**:
+the reader never works out dates from the array length, so a missing day in the files is simply a missing row and nothing shifts. A test store written with Zarr 0.10.1 and with 0.11.2 (the two ends of the versions the package allows) was
+byte-identical, file by file.
+
+**Which days.** One file per date, from `start` to `stop`. A final file is used in preference to a `_preliminary` one of the same date, and a day that only has a preliminary
+file is included and marked `true` in the manifest. A store is a snapshot: the values of a day taken from a preliminary file stay as they were when the store was written, even after
+NOAA replaces the file. The package does not append days to a store yet; to bring one up to date, write a new store in a new folder.
+
+**Safety.** The data folder is only read. `store_dir` is refused if it has anything in it, and if it is the data folder or lies inside it (links are followed). Nothing is deleted or
+overwritten, ever. Each file is checked before it is used (`Int16`, the grid size, the fill code, scale and offset), and the first one is checked before anything is created.
+The array is written to `sst_30x30x30.zarr.partial` in blocks of 30 days, and only after the last day are `_SUCCESS` written, the folder renamed, and the manifest written, in that order.
+A run that fails half-way therefore leaves a folder that `open_store` does not accept (it has no manifest and no finished store), so `define_explorer` goes on without a native series, and the next call refuses to use that folder
+again, with a message that says so: delete it yourself, or choose a new folder.
+
+**The check.** By default `write_store` finishes by calling `verify_store`, which compares 20 evenly spaced days (always including the first and the last) with the source files, cell by cell.
+If that fails, `_SUCCESS` is renamed `_FAILED_CHECK` so that the store is refused, nothing is deleted, and the error lists the problems. `verify_store` can be run alone, later, on any store:
+it returns `(ok, problems, ndays, compared, structure_only)` and writes nothing. Without `data_path` it checks only the structure (the marker, the manifest, the chunks, and that each row's
+file name has the same date and preliminary flag); `structure_only = true` then means no value was compared, so `ok` says less. A sample can miss a change in a day it did not read: `all_days = true`
+compares every day and reads every file.
+
+**Size and time.** The full record 1982 to 2 December 2026 (16,407 days) is 11.5 GiB on disk. Building it reads every file once; the time is not given here because it depends on the disk.
+
+### Why chunks of 30 × 30 × 30
+
+The layout was chosen by timing four layouts on a pilot store of 696 days (1 January 2025 on, one 0.25° cell at 205.125°E, 25.125°N, a full-globe map of 14 December 2025 and a 50 × 50 cell patch),
+and then two of them (30 × 30 × 30 and 60 × 30 × 15) on the full record. All the values read were equal to the source NetCDF values. These are runs on one computer, not a promise:
+
+| 696 days, chunks (lon, lat, time) | one cell, all days | full map | 50 × 50 patch | 50 × 50, all days | size |
+|:--|--:|--:|--:|--:|--:|
+| 1440 × 720 × 1 (one chunk per day) | 0.95 s | 0.0014 s | 0.0013 s | 0.96 s | 0.503 GiB |
+| 120 × 120 × 7 | 0.014 s | 0.036 s | 0.0006 s | 0.17 s | 0.499 GiB |
+| **30 × 30 × 30** | **0.0016 s** | 0.15 s | 0.0006 s | 0.039 s | 0.494 GiB |
+| 30 × 30 × 696 (the whole record in one chunk in time) | 0.0007 s | 0.91 s | 0.0067 s | 0.010 s | 0.476 GiB |
+
+The point series is the median of three reads after a warm-up; the full map and the patch are one read each, without a warm-up, so they include some first-use cost.
+
+| Full record, 16,407 days | one cell, all days | full map | 50 × 50 patch | size |
+|:--|--:|--:|--:|--:|
+| 30 × 30 × 30 | 0.041 s | 0.081 s | 0.0006 s | 11.5 GiB |
+| 60 × 30 × 15 | 0.081 s | 0.041 s | 0.0004 s | 11.7 GiB |
+
+Here every value is the median of three reads after a warm-up. A layout with one chunk per day makes maps instant but a time series slow (every day must be opened); a layout that is long in time does
+the opposite. 30 × 30 × 30 keeps both in the range of a tenth of a second, which is what an interactive figure needs: a series when you click a cell, a map when you move the date slider.
+The reader only knows this layout (`sst_30x30x30.zarr`); the other layouts are not supported by `write_store`.
+
 ## Limits
 
 - The polygon series is refused for a polygon that crosses 0°E, and for one that crosses the edge of the map at 160°W (such a polygon also has no map mean).
   The map mean works across 0°E.
-- The polygon series and the single-cell series need a prebuilt native Zarr store. How to build it is not covered here.
+- The polygon series and the single-cell series need a native Zarr store: see [Making a native Zarr store](@ref OISST-Explorer-zarr-store). A store is not updated in place: to add days, write a new one.
 - The static docs page is a snapshot (see above).
 - The *Activity* log is in the order things were written: when a source switch causes a clamp or a warning, the line *Map source: …* appears below (older than) that warning, although it caused it.
 - After a failed read (a day or field the data cannot serve), asking for the same day again does not retry: move to another day, or change the field or the map source, and then come back.
@@ -155,4 +224,5 @@ and the provenance); read it with `JLD2.load(file, "meta")`. There is no reader 
 ## Tests
 
 The synthetic tests of the app run with `TEST_GROUP=Explorer SKIP_DOWNLOADS=true` through `Pkg.test()`, or with
-`test/explorer/run_tests.jl`; they need neither data nor network.
+`test/explorer/run_tests.jl`; they need neither data nor network. The tests of `write_store` and `verify_store` (tier `native`, which needs Zarr and NCDatasets)
+build stores from small synthetic NetCDF files and write only into temporary folders.

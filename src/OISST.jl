@@ -1019,9 +1019,9 @@ Internally:
    calendar day) — returned as `low`/`high`, used to flag extreme
    warm/cool periods (e.g. the Makie extension's `MHW` plot).
 
-The calendar has 366 entries (1 Jan = 1, 29 Feb = 60, 31 Dec = 366). As in
-NOAA Coral Reef Watch and `heatwaveR`, 29 Feb is not estimated from its few
-baseline samples: its climatological mean and its `low`/`high` thresholds are
+The calendar has 366 entries (1 Jan = 1, 29 Feb = 60, 31 Dec = 366). 29 Feb is
+not estimated from its few baseline samples (about one year in four): its
+climatological mean and its `low`/`high` thresholds are
 the averages of the 28 Feb and 1 Mar values, and 29 Feb observations are
 excluded from every ±2-day threshold window. 31 Dec is not interpolated, and
 the windows wrap around the year end (366 → 1). Because 29 Feb is excluded, the
@@ -1061,9 +1061,9 @@ function gdf_clim(list)
 	groupby(list[sel,:],[:month,:day])
 end
 
-# Feb 29 handling (as in NOAA Coral Reef Watch / heatwaveR): the 366-entry calendar keeps a
-# Feb 29 slot (`FEB29`), but its value is interpolated from 28 Feb and 1 Mar rather than
-# estimated from the few leap-day samples in the baseline period.
+# Feb 29 handling: the 366-entry calendar keeps a Feb 29 slot (`FEB29`), but its value is
+# interpolated from 28 Feb and 1 Mar rather than estimated from the few leap-day samples
+# (about one year in four) in the baseline period.
 const FEB28, FEB29, MAR01 = 59, 60, 61
 
 # Slot k of `clim` is calendar day k only if the baseline gives 366 groups in calendar order. DataFrames does not

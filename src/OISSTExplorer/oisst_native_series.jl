@@ -9,6 +9,7 @@
 module OISSTNative
 
 using Dates
+import ...Climatology: SST_FILES   # three dots: OISSTNative -> OISSTExplorer -> Climatology (the package being loaded)
 
 const NLON, NLAT = 1440, 720
 const DEG = 0.25
@@ -157,6 +158,130 @@ function region_series(s::Store, mask::AbstractMatrix{Bool}; block::Integer = 36
     cart = findall(msub)
     lons = [LON0 + DEG * (I[c[1]] - 1) for c in cart]; lats = [LAT0 + DEG * (J[c[2]] - 1) for c in cart]
     return (sst = sst, n_valid = nv, cells = length(cart), lon = extrema(lons), lat = extrema(lats))
+end
+
+# ---- Making a store: which days, and the manifest (no Zarr needed; the writer itself is in ClimatologyZarrExt) ------------------------
+
+const MANIFEST_NAME = "manifest.csv"
+const MANIFEST_HEADER = "time_index,date,filename,is_preliminary"
+
+"""
+    plan_days(data_path; start = Date(1982, 1, 1), stop = nothing) -> NamedTuple
+
+The days a store built from the daily files in `data_path` (`YYYYMM/oisst-avhrr-v02r01.YYYYMMDD.nc`, read only: only the folder is listed)
+would hold, one file per date, from `start` to `stop` (`nothing`: the last day found). A final file is preferred to a `_preliminary` one
+for the same date (`SST_FILES.local_days`). Returns `(dates, files, preliminary, gaps)`: the sorted dates, the file actually used for each
+(full paths), whether it is preliminary, and the dates missing between the first and the last day (a gap is allowed: the manifest is the time axis).
+Throws `ArgumentError` when the folder does not exist, `start > stop`, or no day is found in the range.
+"""
+function plan_days(data_path::AbstractString; start::Date = Date(1982, 1, 1), stop::Union{Date,Nothing} = nothing)
+    isdir(data_path) || throw(ArgumentError("OISST data folder not found: $data_path"))
+    (stop === nothing || start <= stop) || throw(ArgumentError("start ($start) is after stop ($stop)"))
+    d = SST_FILES.local_days(data_path)
+    keep = [t >= start && (stop === nothing || t <= stop) for t in d.dates]
+    any(keep) || throw(ArgumentError("no daily OISST files from $start to $(stop === nothing ? "the last day" : stop) in $data_path"))
+    dates = d.dates[keep]
+    gaps = collect(setdiff(first(dates):Day(1):last(dates), dates))
+    return (dates = dates, files = d.actual[keep], preliminary = d.preliminary[keep], gaps = gaps)
+end
+
+"""
+    manifest_text(plan) -> String
+
+The text of `manifest.csv` for `plan` (a result of `plan_days`): the header `$MANIFEST_HEADER`, then one row per day with the index on the
+time axis (1 to N), the date, the file name only (no folder) and `true` for a preliminary file. The same format that `open_store` reads.
+"""
+function manifest_text(plan)
+    n = length(plan.dates)
+    (length(plan.files) == n && length(plan.preliminary) == n) || throw(ArgumentError("plan fields have different lengths"))
+    (issorted(plan.dates) && allunique(plan.dates)) || throw(ArgumentError("plan dates are not strictly increasing"))
+    io = IOBuffer()
+    println(io, MANIFEST_HEADER)
+    for k in 1:n
+        println(io, k, ",", plan.dates[k], ",", basename(plan.files[k]), ",", plan.preliminary[k])
+    end
+    return String(take!(io))
+end
+
+"""
+    write_store(; data_path, store_dir, start = Date(1982, 1, 1), stop = nothing, verbose = true, verify = true, read_day = <NCDatasets reader>) -> NamedTuple
+
+Build a native store (what `open_store` reads) from the daily OISST files in `data_path` (read only): `store_dir/$STORE_NAME` (raw `Int16`,
+`(1440, 720, ntime)`, chunks `(30, 30, 30)`, Zarr v2, blosc lz4) and `store_dir/$MANIFEST_NAME`, for the days that `plan_days` finds from `start` to `stop`.
+Needs Zarr (`using Zarr`) and, to read the files, NCDatasets (`using NCDatasets`); the method lives in the extension `ClimatologyZarrExt`.
+
+`store_dir` must not exist or must be empty, and must not be `data_path` or inside it (also through links); see `check_store_dir`. Nothing is ever deleted or
+overwritten. The array is written to `$STORE_NAME.partial`, 30 days at a time, and each file is checked first (`check_source_day`). Only after the last day are
+`_SUCCESS` written, the folder renamed and `$MANIFEST_NAME` written, in that order, so a run that stops leaves a folder that `open_store` refuses.
+
+`read_day(path)` returns `(raw, fill, scale, offset)` for one daily file: `raw` the `(1440, 720)` raw `Int16` array and the three attributes of `sst`. The default reads the
+files through `Climatology.read_Dataset` (NCDatasets); a test can pass a fake. With `verify = true` the finished store is checked with `verify_store` (20 days against the
+source files); if it does not pass, `_SUCCESS` is renamed to `_FAILED_CHECK` (so `open_store` refuses the store; nothing is deleted) and an error lists the problems. Returns `(store_path, manifest_path, ndays, first, last, gaps, preliminary, bytes, verified, compared)`.
+"""
+function write_store end   # the method is in ClimatologyZarrExt (loaded with Zarr)
+
+"""
+    verify_store(store_dir; data_path = nothing, days = 20, all_days = false, read_day = <NCDatasets reader>) -> NamedTuple
+
+Read-only check of a native store (what `write_store` makes; also of an older one). Returns `(ok, problems, ndays, compared, structure_only)`; `problems` is a list of
+sentences, empty when `ok`. Needs Zarr (`using Zarr`); the method lives in the extension `ClimatologyZarrExt`. Nothing is written.
+
+Always checked: what `open_store` checks (the `_SUCCESS` marker, the manifest, `Int16`, the size), the chunks `(30, 30, 30)`, and that each manifest row's file name has the
+same date and preliminary flag. With `data_path` (the folder of the daily files) it also compares the stored raw `Int16` map of `days` days, evenly spaced and including the first and
+the last, with the raw array of the same day's source file, cell by cell (`all_days = true`: every day, which reads every file); `compared` counts the days that were equal. Needs NCDatasets
+for that, unless `read_day` is given (see `write_store`). `write_store` calls it after writing (`verify = true`).
+"""
+function verify_store end   # the method is in ClimatologyZarrExt (loaded with Zarr)
+
+"""
+    check_store_dir(store_dir, data_path)
+
+Throws `ArgumentError` unless `store_dir` can receive a new store: it must not exist or be an empty folder, and neither it nor its nearest existing parent may
+resolve (links followed) to `data_path` or a place inside it. A folder that holds an unfinished `$STORE_NAME.partial` of an earlier run is refused with a message that says so.
+Reads the file system, writes nothing.
+"""
+function check_store_dir(store_dir::AbstractString, data_path::AbstractString)
+    sd = abspath(store_dir)
+    real = _resolve(sd)
+    dp = realpath(data_path)
+    (real == dp || startswith(real, joinpath(dp, ""))) &&
+        throw(ArgumentError("the store folder $sd is the OISST data folder or inside it; choose another folder (the data folder is read only)"))
+    if ispath(sd)
+        isdir(sd) || throw(ArgumentError("the store folder $sd exists and is not a folder"))
+        if !isempty(readdir(sd))
+            isdir(joinpath(sd, STORE_NAME * ".partial")) &&
+                throw(ArgumentError("the store folder $sd holds an unfinished store ($STORE_NAME.partial) of an earlier run; nothing was deleted, choose a new folder"))
+            throw(ArgumentError("the store folder $sd is not empty; choose a new or empty folder (an existing store is never overwritten)"))
+        end
+    end
+    return nothing
+end
+
+# The path with links followed as far as it exists (a folder that is still to be created is resolved from its nearest existing parent).
+function _resolve(p::AbstractString)
+    rest = String[]
+    while !ispath(p)
+        islink(p) && throw(ArgumentError("$p is a link that leads nowhere"))
+        parent = dirname(p)
+        parent == p && break
+        pushfirst!(rest, basename(p)); p = parent
+    end
+    return joinpath(realpath(p), rest...)
+end
+
+"""
+    check_source_day(r)
+
+Throws `ArgumentError` unless `r = (raw, fill, scale, offset)`, as read from one daily file, matches what the reader decodes: `raw` a `(1440, 720)` `Int16` array,
+`fill == $RAW_FILL`, `scale` equal to $SCALE (to 1e-6: the files store it as a `Float32`) and `offset == $OFFSET`.
+"""
+function check_source_day(r)
+    eltype(r.raw) == Int16 || throw(ArgumentError("expected raw Int16 sst, found $(eltype(r.raw))"))
+    size(r.raw) == (NLON, NLAT) || throw(ArgumentError("expected sst of size ($NLON, $NLAT), found $(size(r.raw))"))
+    r.fill == RAW_FILL || throw(ArgumentError("expected _FillValue $RAW_FILL, found $(r.fill)"))
+    isapprox(r.scale, SCALE; atol = 1e-6) || throw(ArgumentError("expected scale_factor $SCALE, found $(r.scale)"))
+    r.offset == OFFSET || throw(ArgumentError("expected add_offset $OFFSET, found $(r.offset)"))
+    return nothing
 end
 
 end # module

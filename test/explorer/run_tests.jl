@@ -5,8 +5,9 @@
 # Tiers (default: all). Each test file runs in its own Julia process with the same project as this runner, so a file never sees
 # another file's definitions. A tier whose packages are not in that project is reported as SKIPPED, never as a pass.
 #   core     explorer_core, frame, output guard, source resolution      needs: Test, Dates (stdlib); explorer_core also Climatology (JLD2)
-#   adapter  OISST adapter with a fake Zarr module                       needs: Climatology
+#   adapter  OISST adapter with a fake Zarr module                       needs: Climatology, NCDatasets (the shared fixtures write a small NetCDF file)
 #   native   native Zarr reader on synthetic arrays                      needs: Climatology, Zarr  (the real-store part needs ENV["OISST_ZARR_OUT"], else skipped)
+#            making a store (write_store, verify_store), synthetic files  needs: Climatology, Zarr, NCDatasets (writes only into temporary folders)
 #   makie    Makie helpers on tiny figures (no data)                     needs: WGLMakie
 #   cairo    the same helpers under CairoMakie, headless (docs preview)  needs: CairoMakie
 #   app      the whole figure (build_explorer) with fake data, and define_explorer on small synthetic files, headless  needs: CairoMakie, Climatology, NCDatasets (a first build takes about 20 s)
@@ -18,9 +19,10 @@ const HERE = @__DIR__
 
 const TIERS = [
     (name = "core", needs = ["Climatology"], files = ["test_explorer_frame.jl", "test_oisst_source.jl"]),
-    (name = "core", needs = ["Climatology"], files = ["test_explorer_core.jl"]),
-    (name = "adapter", needs = ["Climatology"], files = ["test_oisst_adapter.jl"]),
+    (name = "core", needs = ["Climatology"], files = ["test_explorer_core.jl", "test_oisst_native_plan.jl"]),
+    (name = "adapter", needs = ["Climatology", "NCDatasets"], files = ["test_oisst_adapter.jl"]),    # test_fixtures.jl writes a small NetCDF file
     (name = "native", needs = ["Climatology", "Zarr"], files = ["test_oisst_native_region.jl"]),
+    (name = "native", needs = ["Climatology", "Zarr", "NCDatasets"], files = ["test_oisst_native_write.jl"]),   # write_store and verify_store on small NetCDF files
     (name = "makie", needs = ["WGLMakie"], files = ["test_explorer_makie.jl"]),
     (name = "cairo", needs = ["CairoMakie"], files = ["test_explorer_makie_cairo.jl"]),
     (name = "app", needs = ["CairoMakie", "Climatology", "NCDatasets"], files = ["test_explorer_app.jl", "test_define_explorer.jl"]),
