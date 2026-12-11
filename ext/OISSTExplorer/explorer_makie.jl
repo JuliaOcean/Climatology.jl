@@ -6,8 +6,8 @@ import ..Makie   # the caller's `using WGLMakie` / `using CairoMakie` brings Mak
 using ..Makie
 using ..ExplorerCore   # the rules (modes, polygon); explorer_core.jl must be included before this file
 
-export blocks_of, block_visible, set_block_visible!, with_controls_hidden, save_dashboard, block_rect, save_cropped,
-       add_contour_overlays!, OverlayFields, update_overlay!, add_selection_tools!, in_container, add_geo_frame!, add_inset_text!, add_scroll_text!, log_polygon_events!
+export blocks_of, block_visible, set_block_visible!, with_controls_hidden, save_dashboard, block_rect, save_cropped, save_video,
+       add_contour_overlays!, OverlayFields, update_overlay!, reorder_overlays!, add_selection_tools!, in_container, add_geo_frame!, add_inset_text!, add_scroll_text!, log_polygon_events!
 
 # A Label has its own `visible`; every other block only has `blockscene`.
 set_block_visible!(b, v) = b isa Makie.Label ? (b.visible[] = v) : (b.blockscene.visible[] = v)
@@ -90,6 +90,48 @@ function save_cropped(file, fig, blocks; pad = 6, renderer = Makie.colorbuffer, 
     rows, cols = ExplorerCore.crop_ranges(block_rect(blocks), Tuple(size(fig.scene)), size(img); pad = pad)
     saver(file, img[rows, cols])
     return file
+end
+
+"""
+    save_video(file, fig, blocks, nframes, set_frame!; framerate = 5, pad = 6, crf = 20, renderer = Makie.colorbuffer, ffmpeg = Makie.FFMPEG_jll.ffmpeg()) -> file
+
+An MP4 (H.264, yuv420p, no sound) of the part of `fig` that holds `blocks` (see `save_cropped`), one frame per call of `set_frame!(k)` for `k = 1:nframes`:
+`set_frame!` changes the figure (the day on the map), then the figure is rendered with `renderer(fig)` and the frame cut as in `save_cropped`. The crop is
+decided on the first frame; a later frame of another size is an error. Odd widths and heights lose their last pixel (yuv420p needs even sizes). The frames are
+piped to ffmpeg (the one in Makie's `FFMPEG_jll`, no other dependency) and nothing is kept in memory but the current frame. Any error, also ffmpeg's, removes
+the partial file and is passed on; the figure is only changed by `set_frame!`.
+"""
+function save_video(file, fig, blocks, nframes, set_frame!; framerate = 5, pad = 6, crf = 20, renderer = Makie.colorbuffer, ffmpeg = Makie.FFMPEG_jll.ffmpeg())
+    nframes >= 1 || throw(ArgumentError("a video needs at least one frame"))
+    proc = nothing; rows = cols = nothing; buf = nothing
+    try
+        for k in 1:nframes
+            set_frame!(k)
+            img = renderer(fig)
+            if rows === nothing
+                r, c = ExplorerCore.crop_ranges(block_rect(blocks), Tuple(size(fig.scene)), size(img); pad = pad)
+                rows = first(r):(first(r) + 2 * (length(r) ÷ 2) - 1); cols = first(c):(first(c) + 2 * (length(c) ÷ 2) - 1)
+                (isempty(rows) || isempty(cols)) && error("the part of the figure to record is empty")
+                buf = Array{UInt8}(undef, 3, length(cols), length(rows))
+                cmd = `$ffmpeg -y -loglevel error -f rawvideo -pixel_format rgb24 -s:v $(length(cols))x$(length(rows)) -framerate $(framerate) -i pipe:0
+                       -c:v libx264 -pix_fmt yuv420p -crf $(crf) -preset medium -an $file`
+                proc = open(pipeline(cmd; stdout = devnull, stderr = devnull), "w")
+            end
+            (size(img, 1) >= last(rows) && size(img, 2) >= last(cols)) || error("frame $(k) has another size than the first one")
+            for (j, y) in enumerate(rows), (i, x) in enumerate(cols)
+                p = img[y, x]
+                buf[1, i, j] = reinterpret(UInt8, Makie.N0f8(Makie.red(p))); buf[2, i, j] = reinterpret(UInt8, Makie.N0f8(Makie.green(p))); buf[3, i, j] = reinterpret(UInt8, Makie.N0f8(Makie.blue(p)))
+            end
+            write(proc, buf)        # rows from the top: the order of rgb24 raw video
+        end
+        close(proc.in); wait(proc)
+        success(proc) || error("ffmpeg failed (exit code $(proc.exitcode))")
+        return file
+    catch
+        try; proc === nothing || (close(proc.in); wait(proc)); catch; end
+        rm(file; force = true)
+        rethrow()
+    end
 end
 
 # ---- The figure in a container of its own -------------------------------------------------------------
@@ -225,7 +267,8 @@ end
 """
     add_contour_overlays!(ax, lon, lat, specs) -> Vector
 
-One fixed-colour contour plot per `(kind, color)` in `specs`, drawn on `ax` over the grid `lon` x `lat`. Each
+One fixed-colour contour plot per `(kind, color)` in `specs`, drawn on `ax` over the grid `lon` x `lat` (`lon` may be an Observable: the
+columns then follow it when the map is re-centred, see `reorder_overlays!`). Each
 overlay is a NamedTuple `(kind, z, levels, visible)` of Observables. The data starts as an all-NaN grid and the plot
 starts hidden; both change only through `update_overlay!`.
 
@@ -234,7 +277,7 @@ dark and on a light part of any colormap (a plain black or white line disappears
 """
 function add_contour_overlays!(ax, lon, lat, specs)
     return map(specs) do (kind, col)
-        o = (kind = kind, z = Observable(fill(NaN32, length(lon), length(lat))), levels = Observable([0.0f0]),
+        o = (kind = kind, z = Observable(fill(NaN32, length(Makie.to_value(lon)), length(lat))), levels = Observable([0.0f0]),
              visible = Observable(false))
         Makie.contour!(ax, lon, lat, o.z; levels = o.levels, color = (halo_color(col), 0.55), linewidth = 3.5, visible = o.visible,
                        inspectable = false)
@@ -259,6 +302,21 @@ struct OverlayFields
     maxfields::Int
 end
 OverlayFields(kinds; maxfields = 8) = OverlayFields(Dict{Any,Matrix{Float32}}(), Dict{Symbol,Any}(k => nothing for k in kinds), maxfields)
+
+"""
+    reorder_overlays!(of, overlays, f)
+
+Apply `f` to the field of every overlay (`overlays` from `add_contour_overlays!`) and empty the cache of `of`: the columns of the plotted
+fields change order when the map is re-centred. Which key each overlay shows is kept (it is the same day and source), so nothing is read again;
+the cached fields are in the old order and are dropped.
+"""
+function reorder_overlays!(of::OverlayFields, overlays, f)
+    empty!(of.cache)
+    for o in overlays
+        o.z[] = f(o.z[])
+    end
+    return of
+end
 
 """
     update_overlay!(of, o, level, info, key, fetch) -> Union{Nothing,Exception}
@@ -311,13 +369,15 @@ row heights.
 One mode is active at a time (`:none`, `:point`, `:polygon`; the rules are in ExplorerCore). A left click on the map
 does nothing outside a mode. In point mode a click only *proposes* a location (a ring on the map, `pending_xy`);
 Accept calls `on_accept(lon, lat)` and clears the proposal, or writes a hint to the Observable `status` when
-nothing is proposed. In polygon mode a click adds a vertex (map = display coordinates, -160...200 degE, see ExplorerCore's display frame).
+nothing is proposed. In polygon mode a click adds a vertex (map = display coordinates, `centre - 180 ... centre + 180` degE, see ExplorerCore's display frame;
+`centre` is a number or an Observable, so the tools follow a map that is re-centred).
 
 Returns `(mode, pending_xy, poly_verts, poly_closed, poly_note)`, all Observables. Reacting to a proposal (for
 instance showing it in a location box) is up to the caller: listen to `pending_xy`, where empty means "no
 proposal" (also after Accept or when the mode is left).
 """
-function add_selection_tools!(fig, ax, grid; status, on_accept, fs = 10, hgt = 18)
+function add_selection_tools!(fig, ax, grid; status, on_accept, fs = 10, hgt = 18, centre = ExplorerCore.FRAME_CENTRE)
+    centre_obs = centre isa Makie.Observable ? centre : Observable(Float64(centre))   # the centre of the map: a number, or an Observable that can change
     mode = Observable(:none)
     pending_xy = Observable(Point2f[])
     poly_verts = Observable(Point2f[]); poly_closed = Observable(false); poly_note = Observable("")
@@ -344,7 +404,7 @@ function add_selection_tools!(fig, ax, grid; status, on_accept, fs = 10, hgt = 1
     poly_close_btn = btn(row_poly[1, 2], "Close", 46); poly_undo_btn = btn(row_poly[1, 3], "Undo", 46)
     poly_clear_btn = btn(row_poly[1, 4], "Clear", 46)
     Makie.colgap!(row_poly, 5)
-    note_text = lift((v, c, n) -> ExplorerCore.poly_text(ExplorerCore.PolyState(v, c, n)), poly_verts, poly_closed, poly_note)
+    note_text = lift((v, c, n, ce) -> ExplorerCore.poly_text(ExplorerCore.PolyState(v, c, n); centre = ce), poly_verts, poly_closed, poly_note, centre_obs)
     Makie.Label(grid[3, 1:3], note_text; fontsize = 9, halign = :left, justification = :left, tellwidth = false)
     # Modes: the buttons toggle; the active mode's button reads "Click map…" and is coloured
     on(_ -> (mode[] = ExplorerCore.toggle_mode(mode[], :polygon)), poly_btn.clicks)
@@ -378,7 +438,7 @@ function add_selection_tools!(fig, ax, grid; status, on_accept, fs = 10, hgt = 1
             if act === :add_vertex
                 poly_set!(ExplorerCore.poly_add(poly_state(), Point2f(p[1], p[2])))
             elseif act === :propose_point
-                lon, lat = ExplorerCore.propose_point(p)
+                lon, lat = ExplorerCore.propose_point(p; centre = centre_obs[])
                 pending_xy[] = [Point2f(lon, lat)]
             end
         end

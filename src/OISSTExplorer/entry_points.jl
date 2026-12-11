@@ -7,7 +7,7 @@ using Dates
 import ..Climatology: SST_FILES, SST_coarse_grain, JLD2
 
 """
-    build_explorer(; days, adapter, native, source, input_path, output_request, protected_dirs, jld2, version = "", env = ENV)
+    build_explorer(; days, adapter, native, source, input_path, output_request, protected_dirs, jld2, version = "", env = ENV, centre = -160.0)
         -> (; fig, ax_map, map_obs, save_clean, export_png, ax_pdf, handles)
 
 The interactive OISST Explorer figure as a function. Needs Makie: load a backend (`using WGLMakie` or `using CairoMakie`) first. Nothing is
@@ -18,6 +18,9 @@ displayed, read or written until a control is used.
 - `native`: `(store, error, ...)` the description of the Zarr store; `source`: `(mode, zarr_dir, ...)` from `OISSTSource`; `input_path`: the daily-files folder.
 - `output_request`: `(dir, chosen_by)` and `protected_dirs`: the output folder and the data folders it must stay away from (`validate_output_dir`).
 - `jld2`: the JLD2 module (`write_snapshot`); `version`: text for the provenance; `env`: where `OISST_PATH` is read for Details.
+- `centre`: the longitude (degE) at the middle of the map, which shows `centre - 180 ... centre + 180`. The default `-160` shows -340...20 degE, so the
+  Pacific, the Indian Ocean and the Atlantic are not cut (the edge is the meridian 20°E, through Africa); `20` shows -160...200 (the edge in the Pacific),
+  `180` shows 0...360 (the edge on Greenwich). Everything drawn, clicked or typed on the map is in this frame; the data and the file names keep 0...360 °E.
 
 `export_png` is the export interface (`run`, names, `snapshot`, `buttons`, `status`, `activity`, `log`). `handles` is the NamedTuple of the observables, widgets
 and functions that tests drive and read; the figure itself does not need it.
@@ -25,7 +28,7 @@ and functions that tests drive and read; the figure itself does not need it.
 function build_explorer end
 
 """
-    define_explorer(; data_path, stats_path, output_dir, zarr_path = nothing) -> NamedTuple
+    define_explorer(; data_path, stats_path, output_dir, zarr_path = nothing, centre = -160.0) -> NamedTuple
 
 The OISST Explorer figure from data on disk: it resolves the source, reads the file list and the 10x10 degree averages, opens the
 native store (if any), builds the adapter, then calls `build_explorer`. Used by the documentation build. Nothing is downloaded or written: `data_path` and `stats_path` are only read, and `output_dir` is only the folder the
@@ -37,10 +40,12 @@ figure would use for its exports (none is made).
   cannot be opened the figure is still built without it, and the reason is in `native.error` and in the *Activity* text. Without a store the
   map comes from the files and the series is the 10x10 degree box mean.
 
+- `centre`: the longitude at the middle of the map, as for `build_explorer`.
+
 The caller loads what the extensions need: a Makie backend (`WGLMakie` or `CairoMakie`), `NCDatasets` and, for a store, `Zarr`.
 Returns `(figure, days, source, native, n_cells, app_handles)`; `explorer_stats` turns it into text.
 """
-function define_explorer(; data_path, stats_path, output_dir, zarr_path = nothing)
+function define_explorer(; data_path, stats_path, output_dir, zarr_path = nothing, centre = ExplorerCore.FRAME_CENTRE)
     OISSTSource.has_daily_files(data_path) || error("No daily OISST files under $data_path/YYYYMM/")
     file_climatology = joinpath(stats_path, "OISST_mean_monthly_1992_2011.nc")
     isfile(file_climatology) || error("Climatology file not found: $file_climatology")
@@ -77,7 +82,7 @@ function define_explorer(; data_path, stats_path, output_dir, zarr_path = nothin
     app = build_explorer(; days = days, adapter = adapter, native = native, source = source, input_path = source.input_path,
         output_request = (dir = joinpath(output_dir, "exports"), chosen_by = "define_explorer"),
         protected_dirs = String[d for d in (source.input_path, stats_path, source.zarr_dir) if d !== nothing],
-        jld2 = JLD2, version = string(pkgversion(parentmodule(@__MODULE__))), env = Dict("OISST_PATH" => data_path))
+        jld2 = JLD2, version = string(pkgversion(parentmodule(@__MODULE__))), env = Dict("OISST_PATH" => data_path), centre = centre)
     return (figure = app.fig, days = days, source = source, native = native, n_cells = length(kdf), app_handles = app.handles)
 end
 

@@ -101,7 +101,7 @@ end
     fig = Figure(size = (600, 400)); ax = Axis(fig[1, 1]; aspect = DataAspect()); limits!(ax, 0, 360, -90, 90)
     grid = GridLayout(fig[1, 2])
     status = Observable(""); accepted = Tuple[]
-    tools = add_selection_tools!(fig, ax, grid; status = status, on_accept = (lon, lat) -> push!(accepted, (lon, lat)))
+    tools = add_selection_tools!(fig, ax, grid; status = status, on_accept = (lon, lat) -> push!(accepted, (lon, lat)), centre = 20.0)   # the axis shows 0...360; centre 20 is the frame these clicks were written for
     display(fig); sleep(0.5)
     btn(label) = only(filter(b -> b isa Makie.Button && b.label[] == label, fig.content))
     click(b) = (b.clicks[] += 1; sleep(0.05))

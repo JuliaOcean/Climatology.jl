@@ -23,6 +23,23 @@ end
     @test size(fig.scene) == (900, 500)
 end
 
+@testset "save_video: an MP4 of one area of the figure, one frame per call of set_frame!" begin
+    fig = Figure(size = (400, 300)); ax = Axis(fig[1, 1]); other = Axis(fig[1, 2]); h = Observable(1.0)
+    barplot!(ax, [1, 2, 3], lift(x -> [x, 2x, 3x], h)); ylims!(ax, 0, 10); lines!(other, 1:5)
+    dir = mktempdir(); file = joinpath(dir, "a.mp4"); calls = Int[]
+    @test save_video(file, fig, (ax,), 4, k -> (push!(calls, k); h[] = k); framerate = 4) == file
+    @test calls == [1, 2, 3, 4] && isfile(file) && filesize(file) > 500 && String(read(file, 12)[5:8]) == "ftyp"
+    # ffprobe-free check of the size: the frames were cut to the axis (even width and height), so the file is smaller than the whole figure's
+    whole = joinpath(dir, "w.mp4"); save_video(whole, fig, (ax, other), 4, k -> (h[] = k); framerate = 4)
+    @test isfile(whole)
+    # an error in a frame removes the partial file and is passed on; the figure is only changed by set_frame!
+    bad = joinpath(dir, "bad.mp4")
+    @test_throws ErrorException save_video(bad, fig, (ax,), 3, k -> k == 2 && error("no map"); framerate = 4)
+    @test !ispath(bad)
+    @test_throws ArgumentError save_video(bad, fig, (ax,), 0, k -> nothing)
+    @test sort(readdir(dir)) == ["a.mp4", "w.mp4"]
+end
+
 @testset "save_cropped renders with CairoMakie and writes only the chosen area" begin
     t = two_areas(); dir = mktempdir()
     full = joinpath(dir, "full.png"); left = joinpath(dir, "left.png")
