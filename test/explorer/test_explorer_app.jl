@@ -32,7 +32,7 @@ const GROUPS = ["Map", "Series", "Selection", "Analysis / overlays", "Export", "
     @test all(in(keys(h)), HANDLE_NAMES) && h.activity === app.export_png.activity && h.map_status === app.export_png.status
     @test sort(collect(keys(app.export_png))) == sort([:run, :map_name, :series_name, :data_name, :dashboard_name, :snapshot, :buttons, :status, :activity, :log])
     @test sort([b.label[] for b in values(app.export_png.buttons)]) ==
-          sort(["Save dashboard as PNG", "Save clean dashboard PNG", "Save map as PNG", "Save series as PNG", "Save data snapshot (JLD2)", "Save animation as MP4"])
+          sort(["Save dashboard as PNG", "Save clean dashboard PNG", "Save map as PNG", "Save series as PNG", "Save data snapshot (JLD2)", "Save animation as MP4", "Save polygon as GeoJSON"])
     img = Makie.colorbuffer(app.fig); @test size(img, 1) > 500 && size(img, 2) > 1000                  # it renders
     # a second build in the same process is a different figure with the same start state
     app2 = build(); @test app2.fig !== app.fig && app2.handles.map_shown[].date == h.map_shown[].date
@@ -1071,4 +1071,21 @@ end
     h.stop_btn.clicks[] += 1; off(w)
     @test seen[1:3] == [DAYS[6], DAYS[1], DAYS[2]]
     h.open_group[] = 1; sleep(0.3); @test h.cycle_toggle.blockscene.visible[]; h.open_group[] = 3
+end
+
+@testset "exports: the polygon as GeoJSON" begin
+    out = mktempdir(); app = build(; out = out); h = app.handles; ex = app.export_png; dir = joinpath(out, "exports")
+    @test ex.buttons.polygon.label[] == "Save polygon as GeoJSON"
+    # no polygon, an open one: refused with the reason, nothing written or created
+    r = ex.run(:polygon); @test !r.ok && occursin("no polygon drawn", r.message) && !ispath(dir)
+    h.tools.poly_verts[] = copy(SQ[1:3]); r = ex.run(:polygon); @test !r.ok && occursin("press Close", r.message) && !ispath(dir)
+    # closed: the file, its name, its ring
+    close_poly!(h); r = ex.run(:polygon)
+    @test r.ok && r.message == "Saved " * basename(r.file) && realpath(dirname(r.file)) == realpath(dir) && basename(r.file) == "oisst_polygon_4pts_150.0to160.0E_20.0to30.0N.geojson"
+    txt = read(r.file, String); @test txt == ExplorerCore.polygon_geojson([(Float64(p[1]), Float64(p[2])) for p in SQ], true; centre = h.centre[]).text
+    @test occursin("\"coordinates\":[[[150.0,20.0],[160.0,20.0],[160.0,30.0],[150.0,30.0],[150.0,20.0]]]", txt)
+    @test !any(startswith(".tmp_"), readdir(dir))                                                                 # no temporary file left
+    # the button: one Activity entry with the file name (clipped in the middle when long, as for the other exports), and the file path in Details
+    n0 = length(h.activity[]); ex.buttons.polygon.clicks[] += 1
+    @test wait_for(() -> length(h.activity[]) > n0) && (m = h.activity[][1].message; startswith(m, "saved oisst_polygon") && endswith(m, ".geojson")) && h.last_export[] == r.file
 end

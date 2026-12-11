@@ -185,6 +185,36 @@ end
     @test occursin("no valid cells", polygon_stat_text((status = :no_valid_cells, mean = NaN, n_valid = 0, n_inside = 4), Date(2026, 1, 1), "x", "u"))
 end
 
+@testset "polygon as GeoJSON" begin
+    sq = [(150.0, 20.0), (160.0, 20.0), (160.0, 30.0), (150.0, 30.0)]            # drawn counter-clockwise, display longitudes
+    ring(g) = [parse.(Float64, split(m.match[2:end-1], ",")) for m in eachmatch(r"\[-?[0-9.]+,-?[0-9.]+\]", g.text)]
+    g = polygon_geojson(sq, true; centre = 20.0)
+    @test g.ok && g.message == "" && endswith(g.text, "\n") && startswith(g.text, "{\"type\":\"FeatureCollection\"")
+    @test occursin("\"type\":\"Polygon\"", g.text) && occursin("\"n_vertices\":4", g.text)
+    @test g.ring == [sq; [sq[1]]] && ring(g) == [[x, y] for (x, y) in g.ring]            # closed, same order, what is written is the ring
+    # clockwise input is turned counter-clockwise (RFC 7946), the same polygon
+    gc = polygon_geojson(reverse(sq), true; centre = 20.0); @test gc.ok && sort(gc.ring[1:4]) == sort(sq) && gc.ring[end] == gc.ring[1]
+    a2(r) = sum(i -> r[i][1] * r[i+1][2] - r[i+1][1] * r[i][2], 1:length(r)-1)
+    @test a2(g.ring) > 0 && a2(gc.ring) > 0
+    # display longitudes beyond 180 are written as -180...180 (one shift for the whole polygon); across 0°E it stays in one piece
+    gw = polygon_geojson([(190.0, 0.0), (199.0, 0.0), (199.0, 10.0)], true; centre = 20.0); @test gw.ok && all(p -> -180 < p[1] <= 180, gw.ring) && gw.ring[1] == (-170.0, 0.0)
+    gz = polygon_geojson([(-5.0, 0.0), (5.0, 0.0), (5.0, 10.0)], true; centre = 20.0); @test gz.ok && extrema(p -> p[1], gz.ring) == (-5.0, 5.0)
+    # at the default centre (-160: -340...20) a polygon at -200...-190 is written at 160...170
+    gd = polygon_geojson([(-200.0, 0.0), (-190.0, 0.0), (-190.0, 10.0)], true); @test gd.ok && extrema(p -> p[1], gd.ring) == (160.0, 170.0)
+    # refusals: nothing is written, the reason is in words and is the one the polygon mean gives
+    for (v, c, why) in (([], false, "no polygon drawn"), (sq[1:2], false, "needs 3 or more points"), (sq, false, polygon_reason(:open)),
+                        ([(0.0, 0.0), (10.0, 10.0), (10.0, 0.0), (0.0, 10.0)], true, "the polygon crosses itself"))
+        r = polygon_geojson(v, c; centre = 20.0); @test !r.ok && r.text == "" && r.message == why && isempty(r.ring)
+    end
+    @test !polygon_geojson([(300.0, 0.0), (310.0, 0.0), (310.0, 10.0)], true; centre = 20.0).ok          # beyond the map
+    # the name (a quote in it is escaped), the rounding, and the file name
+    @test occursin("\"name\":\"a \\\"b\\\"\"", polygon_geojson(sq, true; centre = 20.0, name = "a \"b\"").text)
+    @test occursin("[150.1235,20.0]", polygon_geojson([(150.123456, 20.0), (160.0, 20.0), (160.0, 30.0)], true; centre = 20.0).text)
+    @test polygon_geojson_name(sq) == "oisst_polygon_4pts_150.0to160.0E_20.0to30.0N.geojson"
+    @test polygon_geojson_name([(190.0, 0.0), (199.0, 0.0), (199.0, 10.0)]) == "oisst_polygon_3pts_-170.0to-161.0E_0.0to10.0N.geojson"
+    @test polygon_geojson_name([]) == "oisst_polygon.geojson"
+end
+
 @testset "png export helpers" begin
     # rect = (x0, y0, x1, y1), origin at the bottom left; image row 1 is the top
     r, c = crop_ranges((0, 0, 100, 50), (100, 50), (50, 100)); @test r == 1:50 && c == 1:100          # the whole figure

@@ -814,7 +814,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
         end
         return nothing
     end
-    # Export group: four PNG buttons, one data button and one MP4 button. The output folder and the last export are in Details, the results in Activity (and the status line).
+    # Export group: four PNG buttons, one data button, one MP4 button and one GeoJSON (polygon) button. The output folder and the last export are in Details, the results in Activity (and the status line).
     # The buttons only call `run_export` (end of this cell); the folder is checked before anything is created.
     export_btns = (
         dashboard = Makie.Button(g_exp[1, 1:3]; label = "Save dashboard as PNG", fontsize = fs, height = hgt, width = 150, padding = (2, 2, 2, 2), halign = :left),
@@ -822,7 +822,8 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
         map = Makie.Button(g_exp[3, 1:3]; label = "Save map as PNG", fontsize = fs, height = hgt, width = 150, padding = (2, 2, 2, 2), halign = :left),
         series = Makie.Button(g_exp[4, 1:3]; label = "Save series as PNG", fontsize = fs, height = hgt, width = 150, padding = (2, 2, 2, 2), halign = :left),
         data = Makie.Button(g_exp[5, 1:3]; label = "Save data snapshot (JLD2)", fontsize = fs, height = hgt, width = 150, padding = (2, 2, 2, 2), halign = :left),
-        video = Makie.Button(g_exp[6, 1:3]; label = "Save animation as MP4", fontsize = fs, height = hgt, width = 150, padding = (2, 2, 2, 2), halign = :left))
+        video = Makie.Button(g_exp[6, 1:3]; label = "Save animation as MP4", fontsize = fs, height = hgt, width = 150, padding = (2, 2, 2, 2), halign = :left),
+        polygon = Makie.Button(g_exp[7, 1:3]; label = "Save polygon as GeoJSON", fontsize = fs, height = hgt, width = 150, padding = (2, 2, 2, 2), halign = :left))
     last_export = Observable("")   # the path of the last successful export ("" = none yet); shown in Details
     # Details and Activity (groups 6 and 7 of the column): a scrolling window each (add_scroll_text!): 18 lines of at most TEXT_WIDTH_CHARS characters and a 16 px
     # strip with the buttons ▲ ▼ and a hint of the hidden lines. The text is wrapped here (wrap_lines), so the line count is known. All blocks have an explicit size, which
@@ -835,7 +836,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     # 1 point, 2 polygon, 3 polygon note (small text), 4 polygon mean (three small lines), 5 polygon series, 6 location.
     for g in (g_map, g_series, g_ana), r in 1:size(g)[1]; rowsize!(g, r, Fixed(18)); end
     for r in (1, 2, 5, 6); rowsize!(g_sel, r, Fixed(18)); end
-    for r in 1:6; rowsize!(g_exp, r, Fixed(18)); end   # six buttons
+    for r in 1:7; rowsize!(g_exp, r, Fixed(18)); end   # seven buttons
     rowsize!(g_sel, 3, Fixed(13)); rowsize!(g_sel, 4, Fixed(36))
     rowsize!(g_map, 8, Fixed(12))      # the small text that says what the Speed numbers are
     for (g, w) in ((g_det, details_win), (g_act, activity_win)); rowsize!(g, 1, Fixed(w.height)); rowsize!(g, 2, Fixed(16)); end   # text window and button strip
@@ -1158,6 +1159,21 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
             set_close_to!(day_slider, orig)
         end
     end
+    # The drawn polygon as GeoJSON (checked first: closed, 3 or more vertices, inside the map, not crossing itself; the same checks as the polygon mean)
+    function polygon_geojson_plan()
+        v = [(Float64(p[1]), Float64(p[2])) for p in tools.poly_verts[]]
+        g = explorer_core.polygon_geojson(v, tools.poly_closed[]; centre = centre_obs[])
+        g.ok || error("polygon not saved: " * g.message)
+        return (text = g.text, name = explorer_core.polygon_geojson_name(v))
+    end
+    function write_text_atomic(file, text)      # a temporary file next to it, moved into place when complete
+        tmp = joinpath(dirname(file), ".tmp_" * basename(file))
+        try
+            write(tmp, text); mv(tmp, file; force = true)
+        catch
+            rm(tmp; force = true); rethrow()
+        end
+    end
     export_data_name() = explorer_core.snapshot_name(series_tag[], map_shown[].variable, map_shown[].date === nothing ? "" : map_shown[].date)
     export_dashboard_name(; clean = false) = explorer_core.dashboard_name(map_shown[].variable, map_shown[].date === nothing ? "" : map_shown[].date, series_tag[]; clean = clean)
     # Export. `run_export(kind, dir)` -> (ok, message, file) never throws. Order: check the folder (nothing created), compute the
@@ -1170,7 +1186,8 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
             v = explorer_core.validate_output_dir(dir; protected = protected_dirs)
             v.ok || return fail("Not saved: " * v.message; refused = true)
             vplan = kind === :video ? video_plan() : nothing
-            name = kind === :video ? vplan.name : kind === :map ? export_map_name() : kind === :series ? export_series_name() :
+            gplan = kind === :polygon ? polygon_geojson_plan() : nothing
+            name = kind === :video ? vplan.name : kind === :polygon ? gplan.name : kind === :map ? export_map_name() : kind === :series ? export_series_name() :
                    kind === :data ? export_data_name() : kind === :dashboard ? export_dashboard_name() :
                    kind === :dashboard_clean ? export_dashboard_name(clean = true) : error("unknown export $(kind)")
             snap = kind === :data ? data_snapshot() : nothing
@@ -1182,6 +1199,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
             kind === :dashboard_clean && save_clean(r.file)                      # controls hidden while it renders, then restored
             kind === :data && explorer_core.write_snapshot(r.file, snap, jld2)
             kind === :video && save_video_file(r.file, vplan)
+            kind === :polygon && write_text_atomic(r.file, gplan.text)
             return (ok = true, message = "Saved " * basename(r.file), file = r.file, refused = false)
         catch e
             return fail("Not saved: " * first(sprint(showerror, e), 200))

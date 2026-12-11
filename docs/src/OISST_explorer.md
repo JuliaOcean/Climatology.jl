@@ -141,9 +141,9 @@ Both are inside the control column, so *Save clean dashboard PNG* leaves them ou
 
 ### [Exports](@id OISST-Explorer-exports)
 
-The *Export* group has six buttons: *Save dashboard as PNG* (the whole figure as displayed, controls included), *Save clean dashboard PNG*
+The *Export* group has seven buttons: *Save dashboard as PNG* (the whole figure as displayed, controls included), *Save clean dashboard PNG*
 (the same without the controls; the file name has `_clean`, so the two never overwrite each other), *Save map as PNG*,
-*Save series as PNG*, *Save data snapshot (JLD2)* and *Save animation as MP4*. Everything is written to one output folder, shown in *Details*.
+*Save series as PNG*, *Save data snapshot (JLD2)*, *Save animation as MP4* and *Save polygon as GeoJSON*. Everything is written to one output folder, shown in *Details*.
 With `define_explorer` it is `joinpath(output_dir, "exports")`, and *Details* gives `define_explorer` as the reason it was chosen.
 
 The folder is checked before anything is created. It is refused, with a message in the status line and an entry in *Activity*, if it is, lies inside, or contains
@@ -155,6 +155,11 @@ The file name says which (`oisst_anim_<field>_<first>_to_<last>_<fps>fps[_<n>d].
 takes a few minutes with the Zarr store chunked as it is now (see the note on smoothness above); a range of more than 3000 frames is refused with the number to cut. The slider is put back on its
 day when the video is done. While it records, *Play* is refused, and *Save animation as MP4* is refused while *Play* runs. The encoder (H.264, no sound) is ffmpeg from the
 `FFMPEG_jll` package that Makie already depends on, so nothing else needs to be installed.
+
+*Save polygon as GeoJSON* writes the polygon drawn on the map as a GeoJSON file (`oisst_polygon_<n>pts_<lon range>E_<lat range>N.geojson`): one `FeatureCollection` with
+one `Polygon` feature, longitude and latitude in degrees (WGS84), longitudes wrapped to -180...180, the ring closed and counter-clockwise (RFC 7946), coordinates to 4 decimals.
+It needs the same polygon as the polygon mean (closed, 3 or more vertices, inside the map, not crossing itself); otherwise nothing is written and the status line and *Activity* say why.
+The vertices are the ones you clicked, not the grid cells inside. There is no reader in the app yet: load the file in any GIS tool or with the `GeoJSON` package.
 
 The snapshot is a plain JLD2 file (series, map, selection, polygon, display settings, and a `meta` section with `schema_version = 1`
 and the provenance); read it with `JLD2.load(file, "meta")`. There is no reader function in the package.

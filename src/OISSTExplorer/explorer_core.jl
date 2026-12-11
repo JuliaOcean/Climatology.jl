@@ -7,6 +7,7 @@
 #   * polygon_*: point in polygon, the mask on a lon/lat grid, the cos(lat)-weighted mean and its label text
 #   * map interaction modes: toggle_mode, click_action, propose_point, accept_point
 #   * crop_ranges, export_slug: the pixel window of a figure rectangle in a rendered image, and file-name pieces
+#   * polygon_geojson, polygon_geojson_name: the drawn polygon as GeoJSON text (checked first) and its file name
 #   * build_snapshot, write_snapshot, snapshot_name: the plain, self-describing data snapshot written to a .jld2 file
 #   * real_path, validate_output_dir, resolve_output_dir, prepare_output: the output-folder guard: symlink-aware, nothing is created before it passes
 #   * contour_xlabel: the map's x label that names the active contour overlays
@@ -22,7 +23,7 @@ export FRAME_CENTRE, FRAME_WEST, FRAME_EAST, parse_centre, PLAY_DEFAULT_TEXT, PL
        resolve_range, PolyState, poly_add, poly_close, poly_undo, poly_clear, poly_text,
        point_in_polygon, polygon_simple, polygon_check, polygon_reason, polygon_mask, masked_mean, polygon_stat, polygon_stat_text,
        real_path, tilde_path, validate_output_dir, resolve_output_dir, prepare_output, OUTPUT_ENV, OUTPUT_DIRNAME,
-       crop_ranges, export_slug, build_snapshot, write_snapshot, snapshot_name, dashboard_name, details_text, clip_path, clip_paths_in, wrap_lines, window_lines, scroll_hint, activity_lines, TEXT_WIDTH_CHARS, poly_log_event, missing_days_text, lonlat_label, native_unavailable_text, refusal_transition, cursor_readout, series_title, series_insert, box_centre, ActivityEntry, ACTIVITY_CAP, ACTIVITY_SEVERITIES, activity_add, dates_for_series, SNAPSHOT_SCHEMA, toggle_mode, click_action, propose_point, accept_point, POINT_HINT, fmt_level, contour_xlabel,
+       crop_ranges, export_slug, polygon_geojson, polygon_geojson_name, build_snapshot, write_snapshot, snapshot_name, dashboard_name, details_text, clip_path, clip_paths_in, wrap_lines, window_lines, scroll_hint, activity_lines, TEXT_WIDTH_CHARS, poly_log_event, missing_days_text, lonlat_label, native_unavailable_text, refusal_transition, cursor_readout, series_title, series_insert, box_centre, ActivityEntry, ACTIVITY_CAP, ACTIVITY_SEVERITIES, activity_add, dates_for_series, SNAPSHOT_SCHEMA, toggle_mode, click_action, propose_point, accept_point, POINT_HINT, fmt_level, contour_xlabel,
        NAME_SST, NAME_ANOM_PROVIDED, NAME_ANOM_MONTHLY, NAME_ANOM_DAILY, quantity_name, quantity_definition, map_title, series_quantity, provenance_text,
        value_density, density_bands, band_outline, density_title, density_note
 
@@ -674,6 +675,51 @@ function prepare_output(dir, name; protected = ())
         return refuse("the output folder $(tilde_path(v.dir)) could not be created: " * first(sprint(showerror, e), 150))
     end
     return (ok = true, message = "", dir = v.dir, file = file)
+end
+
+# ---- GeoJSON polygon --------------------------------------------------------------------------------
+
+_json_num(x) = string(round(Float64(x); digits = 4))   # about 10 m; the clicks are Float32 anyway
+_json_str(s) = "\"" * replace(String(s), "\\" => "\\\\", "\"" => "\\\"", "\n" => "\\n") * "\""
+
+"""
+    polygon_geojson(verts, closed; centre = FRAME_CENTRE, name = "") -> (ok, message, text, ring)
+
+The drawn polygon (`verts`: display `(lon, lat)` vertices, the first one not repeated) as a GeoJSON `FeatureCollection` text with one
+`Polygon` feature. It is refused (`ok = false`, `message` in words, empty `text`) unless `polygon_check` says `:ok`, so an open,
+too small, self-crossing or out-of-map polygon is never written. Longitudes are wrapped to (-180, 180] with ONE shift for the whole
+polygon (so a polygon across 0°E stays in one piece; one that straddles ±180 has some longitudes beyond 180, which keeps its edges
+continuous). The ring is closed (first point repeated) and counter-clockwise (RFC 7946). `ring` is the list of `(lon, lat)` written.
+"""
+function polygon_geojson(verts, closed; centre = FRAME_CENTRE, name = "")
+    s = polygon_check(verts, closed; centre)
+    s === :ok || return (ok = false, message = polygon_reason(s; centre), text = "", ring = Tuple{Float64,Float64}[])
+    pts = _xy(verts)
+    mx = sum(first, pts) / length(pts)
+    sh = 360.0 * round((wrap180(mx) - mx) / 360.0)       # one common shift, an exact multiple of 360
+    pts = [(x + sh, y) for (x, y) in pts]
+    area2 = sum(i -> pts[i][1] * pts[mod1(i + 1, end)][2] - pts[mod1(i + 1, end)][1] * pts[i][2], eachindex(pts))
+    area2 < 0 && reverse!(pts)                               # counter-clockwise
+    ring = vcat(pts, [pts[1]])
+    coords = join(("[" * _json_num(x) * "," * _json_num(y) * "]" for (x, y) in ring), ",")
+    props = "{\"name\":" * _json_str(isempty(name) ? "OISST Explorer polygon" : name) * ",\"n_vertices\":" * string(length(pts)) *
+            ",\"crs\":\"WGS84 longitude and latitude in degrees\"}"
+    text = "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\",\"properties\":" * props *
+           ",\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[" * coords * "]]}}]}\n"
+    return (ok = true, message = "", text = text, ring = ring)
+end
+
+"""
+    polygon_geojson_name(verts) -> String
+
+File name `oisst_polygon_<n>pts_<lon range>E_<lat range>N.geojson` from the vertices (display longitudes wrapped to -180...180).
+"""
+function polygon_geojson_name(verts)
+    isempty(verts) && return export_slug("oisst_polygon") * ".geojson"
+    lo = [wrap180(v[1]) for v in verts]; la = [Float64(v[2]) for v in verts]
+    rd(x) = round(x; digits = 2)
+    return export_slug("oisst_polygon", "$(length(verts))pts", "$(rd(minimum(lo)))to$(rd(maximum(lo)))E",
+                       "$(rd(minimum(la)))to$(rd(maximum(la)))N") * ".geojson"
 end
 
 # ---- JLD2 data snapshot -----------------------------------------------------------------------------
