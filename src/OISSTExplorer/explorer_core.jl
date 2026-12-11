@@ -23,7 +23,7 @@ export FRAME_CENTRE, FRAME_WEST, FRAME_EAST, parse_centre, PLAY_DEFAULT_TEXT, PL
        resolve_range, PolyState, poly_add, poly_close, poly_undo, poly_clear, poly_text,
        point_in_polygon, polygon_simple, polygon_check, polygon_reason, polygon_mask, masked_mean, polygon_stat, polygon_stat_text,
        real_path, tilde_path, validate_output_dir, resolve_output_dir, prepare_output, OUTPUT_ENV, OUTPUT_DIRNAME,
-       crop_ranges, export_slug, polygon_geojson, polygon_geojson_name, build_snapshot, write_snapshot, snapshot_name, dashboard_name, details_text, clip_path, clip_paths_in, wrap_lines, window_lines, scroll_hint, activity_lines, TEXT_WIDTH_CHARS, poly_log_event, missing_days_text, lonlat_label, native_unavailable_text, refusal_transition, cursor_readout, series_title, series_insert, box_centre, ActivityEntry, ACTIVITY_CAP, ACTIVITY_SEVERITIES, activity_add, dates_for_series, SNAPSHOT_SCHEMA, toggle_mode, click_action, propose_point, accept_point, POINT_HINT, fmt_level, contour_xlabel,
+       crop_ranges, export_slug, polygon_geojson, polygon_geojson_name, build_snapshot, write_snapshot, snapshot_name, dashboard_name, details_text, clip_path, clip_paths_in, wrap_lines, window_lines, scroll_hint, activity_lines, TEXT_WIDTH_CHARS, TEXT_PX, TEXT_FS, text_width, wrap_px, activity_lines_px, ylabel_short, ylabel_fit, poly_log_event, missing_days_text, lonlat_label, native_unavailable_text, refusal_transition, cursor_readout, series_title, series_insert, box_centre, ActivityEntry, ACTIVITY_CAP, ACTIVITY_SEVERITIES, activity_add, dates_for_series, SNAPSHOT_SCHEMA, toggle_mode, click_action, propose_point, accept_point, POINT_HINT, fmt_level, contour_xlabel,
        relative_luminance, contrast_ratio, MARK_CANDIDATES, pick_mark_color, colormap_background, mark_colors,
        NAME_SST, NAME_ANOM_PROVIDED, NAME_ANOM_MONTHLY, NAME_ANOM_DAILY, quantity_name, quantity_definition, map_title, series_quantity, provenance_text,
        value_density, density_bands, band_outline, density_title, density_note
@@ -1026,6 +1026,112 @@ function activity_lines(log::AbstractVector{ActivityEntry}; width::Integer = TEX
         append!(out, [i == 1 ? l : "  " * l for (i, l) in enumerate(w)])
     end
     return out
+end
+
+# ---- Text measured in pixels ----------------------------------------------------------------------------------------
+#
+# The character counts above (44 per line) are an estimate for the worst case, so ordinary text used only two thirds of the window. These functions use the
+# advance widths of Helvetica (the default font of Makie, TeX Gyre Heros, has the same ones; a browser's Helvetica or Arial too), in 1/1000 em, so a line can be
+# filled to the pixel width of its label. An unlisted character counts 600. The width is raised by 3 percent, so a font a little wider than Helvetica still fits.
+
+const _HELV = let d = Dict{Char,Int}()
+    for (w, cs) in ((278, " !,./:;[\\]ift"), (222, "ijl"), (191, "'"), (260, "|"), (333, "()-`r"), (334, "{}"), (355, "\""), (389, "*"), (400, "°"),
+                    (469, "^"), (500, "Jckvxyzs"), (556, "#\$?_0123456789abdeghnopquL–é"), (584, "+<=>~"), (611, "FTZ"), (667, "ABEKPSVXY&"),
+                    (722, "CDHNRUw"), (778, "GOQ"), (833, "Mm"), (889, "%"), (944, "W"), (1000, "…"), (1015, "@"))
+        for c in cs; d[c] = w; end
+    end
+    d
+end
+const _WIDTH_MARGIN = 1.03
+
+"Width in pixels of the text of a label of font size `fs` (about 3 percent more than Helvetica's, so a slightly wider font still fits)."
+text_width(s, fs) = Float64(fs) * sum((get(_HELV, c, 600) for c in String(s)); init = 0) / 1000 * _WIDTH_MARGIN
+
+"Pixel width of the text lines of the Details and Activity windows (the label is 258 px wide, 6 px are kept free) and their font size."
+const TEXT_PX = 252
+const TEXT_FS = 9
+
+"""
+    wrap_px(text, maxpx, fs = TEXT_FS) -> Vector{String}
+
+Like `wrap_lines`, but a line is as long as `maxpx` pixels allow (`text_width`, font size `fs`) instead of a number of characters: existing line breaks stay, a line is
+broken at spaces, and a word wider than `maxpx` is cut into the longest pieces that fit (one character at least).
+"""
+function wrap_px(text, maxpx::Real, fs::Real = TEXT_FS)
+    maxpx > 0 || throw(ArgumentError("maxpx must be positive"))
+    out = String[]
+    for par in split(String(text), '\n')
+        line = ""
+        for word in split(par, ' '; keepempty = false)
+            chars = collect(word)
+            while length(chars) > 1 && text_width(String(chars), fs) > maxpx
+                isempty(line) || (push!(out, line); line = "")
+                k = 1
+                while k < length(chars) && text_width(String(chars[1:k+1]), fs) <= maxpx; k += 1; end
+                push!(out, String(chars[1:k])); chars = chars[k+1:end]
+            end
+            w = String(chars)
+            if isempty(line)
+                line = w
+            elseif text_width(line * " " * w, fs) <= maxpx
+                line = line * " " * w
+            else
+                push!(out, line); line = w
+            end
+        end
+        (isempty(line) && !isempty(strip(par))) || push!(out, line)
+    end
+    return out
+end
+
+"""
+    activity_lines_px(log; maxpx = TEXT_PX, fs = TEXT_FS, maxlines = 3) -> Vector{String}
+
+`activity_lines` with the line length in pixels: the same lines (time, tag, message; the next lines of an entry indented by two spaces; at most `maxlines` per
+entry, the last one ending in "…" when the message is longer), each as wide as `maxpx` allows.
+"""
+function activity_lines_px(log::AbstractVector{ActivityEntry}; maxpx::Real = TEXT_PX, fs::Real = TEXT_FS, maxlines::Integer = 3)
+    isempty(log) && return ["No events yet."]
+    indent = text_width("  ", fs)
+    out = String[]
+    for e in log
+        w = wrap_px(string(Dates.format(e.time, "HH:MM"), " ", _ACTIVITY_TAG[e.severity], " ", e.message), maxpx - indent, fs)
+        if length(w) > maxlines
+            w = w[1:maxlines]; l = w[end]
+            while !isempty(l) && text_width(l * "…", fs) > maxpx - indent; l = l[1:prevind(l, lastindex(l))]; end
+            w[end] = l * "…"
+        end
+        append!(out, [i == 1 ? l : "  " * l for (i, l) in enumerate(w)])
+    end
+    return out
+end
+
+"""
+    ylabel_short(text) -> String
+
+The abbreviated form of a y label, for a panel too short for the whole name: "Daily-clim." for "Daily-climatology" and the word "mean" left out of the reference
+period. The names `NAME_*` stay whole everywhere else (the series title, Details, the files); this is only for the one line beside the axis. A text with nothing to
+abbreviate is returned as it is.
+"""
+ylabel_short(text) = replace(String(text), "Daily-climatology" => "Daily-clim.", "1992–2011 mean" => "1992–2011")
+
+"""
+    ylabel_fit(text, avail; fs_max = 16, fs_min = 10) -> (text, fontsize)
+
+The y label of a panel `avail` pixels high. `text` has its two rows separated by a line break. The label goes on ONE line (the break turned into a space) at the
+largest font size from `fs_max` down to `fs_min` that fits; if the whole name does not fit even at `fs_min`, the abbreviated form (`ylabel_short`) is tried the same way;
+if that does not fit either, the two rows are kept and the largest size at which the wider row fits is used (`fs_min` when even that is too wide).
+"""
+function ylabel_fit(text, avail::Real; fs_max::Integer = 16, fs_min::Integer = 10)
+    two = String(text); one = replace(two, "\n" => " ")
+    for cand in unique((one, ylabel_short(one))), fs in fs_max:-1:fs_min
+        text_width(cand, fs) <= avail && return (text = cand, fontsize = fs)
+    end
+    rows = split(two, '\n')
+    for fs in fs_max:-1:fs_min
+        maximum(text_width(r, fs) for r in rows) <= avail && return (text = two, fontsize = fs)
+    end
+    return (text = two, fontsize = fs_min)
 end
 
 """

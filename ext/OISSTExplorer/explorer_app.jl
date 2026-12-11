@@ -51,7 +51,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     # Activity log: what happened, newest first, in memory only (never in a snapshot): exports, warnings, refusals, data and source
     # changes. `log_activity!` is the one way in; `notice!` also writes the status line. Nothing here is called for pointer, hover, slider or date moves.
     activity = Observable(explorer_core.ActivityEntry[])
-    activity_lines_obs = lift(explorer_core.activity_lines, activity)   # the whole log as wrapped lines for the Activity window (up to 3 lines per entry)
+    activity_lines_obs = lift(l -> explorer_core.activity_lines_px(l), activity)   # the whole log as lines filled to the window width (up to 3 lines per entry)
     function log_activity!(severity, message; dedupe = false)
         activity[] = explorer_core.activity_add(activity[], severity, message; dedupe = dedupe)
         return nothing
@@ -400,12 +400,18 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     # y axis) only carries the absolute SST in the "Anomaly + SST" mode; `ax_ts` (on top, transparent) carries
     # the primary series, the zero line and the selected-date rule, and receives the mouse. Neither is ever
     # rebuilt when the display mode changes: only data, visibility and labels are updated.
+    # The y label of the series panel: `series_ylabel` is the text with its two rows (what the panel shows); it is drawn on one line at the largest font size that fits the
+    # height of the panel (explorer_core.ylabel_fit), and on two rows only when no size from 16 down to 10 fits. It follows the panel when its height changes.
+    ts_height = Observable(0.0)                       # the height of the series panel in pixels, set once the axis exists (below)
+    ylabel_both = lift((t, h) -> explorer_core.ylabel_fit(t, h), series_ylabel, ts_height)
+    ylabel_text = lift(f -> f.text, ylabel_both); ylabel_size = lift(f -> f.fontsize, ylabel_both)
     ax_sst = Axis(fig[2, 1]; yaxisposition = :right, ylabel = series_ylabel_r, ylabelsize = 10,
         yticklabelsize = 10, ygridvisible = false, xgridvisible = false)
     hidexdecorations!(ax_sst); hidespines!(ax_sst)
     ax_ts = Axis(fig[2, 1];   # below the map, left of the date slider
-         title = series_title, xlabel = "year", ylabel = series_ylabel, backgroundcolor = :transparent,
+         title = series_title, xlabel = "year", ylabel = ylabel_text, ylabelsize = ylabel_size, backgroundcolor = :transparent,
          xticks = series_xticks)   # a tick every 1, 2 or 5 years (never more than 5 years apart); Makie's own ticks for a view too short for that
+    on(vp -> (h = Float64(vp.widths[2]) - 8; ts_height[] == h || (ts_height[] = h)), ax_ts.scene.viewport; update = true)   # 8 px of margin; only a change is passed on
     linkxaxes!(ax_ts, ax_sst)
     # Probability-density panel (bottom right): the estimated density of the raw daily values of the series on screen, over
     # the plotted date range, drawn horizontally. Its value axis is the time series' (linked), so the value ranges line up and
@@ -855,10 +861,10 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     # but it is not drawn, takes no room (row 7 has height 0) and is left out of the accordion's blocks.
     explorer_makie.set_block_visible!(export_btns.video, false)
     last_export = Observable("")   # the path of the last successful export ("" = none yet); shown in Details
-    # Details and Activity (groups 6 and 7 of the column): a scrolling window each (add_scroll_text!): 18 lines of at most TEXT_WIDTH_CHARS characters and a 16 px
+    # Details and Activity (groups 6 and 7 of the column): a scrolling window each (add_scroll_text!): 18 lines of at most TEXT_PX pixels and a 16 px
     # strip with the buttons ▲ ▼ and a hint of the hidden lines. The text is wrapped here (wrap_lines), so the line count is known. All blocks have an explicit size, which
     # the accordion (sizes0 below) sets to 0 while the group is closed and puts back when it opens. No wheel scrolling (Pluto page scroll, map zoom).
-    details_lines = lift(t -> explorer_core.wrap_lines(t, explorer_core.TEXT_WIDTH_CHARS), details_text)
+    details_lines = lift(t -> explorer_core.wrap_px(t, explorer_core.TEXT_PX, explorer_core.TEXT_FS), details_text)
     details_win = explorer_makie.add_scroll_text!(g_det, details_lines; nlines = 18)        # Details keeps its offset (clamped) when the text changes
     activity_win = explorer_makie.add_scroll_text!(g_act, activity_lines_obs; nlines = 18)
     on(_ -> (activity_win.offset[] = 0), activity)                                           # a new entry shows at the top (newest first)
@@ -1267,7 +1273,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     export_png = (run = run_export, map_name = export_map_name, series_name = export_series_name, data_name = export_data_name,
                   dashboard_name = export_dashboard_name, snapshot = data_snapshot, buttons = export_btns, status = map_status,
                   activity = activity, log = log_activity!)
-    handles = (; marks_toggle, anom_color, sst_color, poly_color, cursor_inset, play_btn, stop_btn, cycle_toggle, speed_hint, speed_box, speed_go_btn, playing, play_speed, start_play!, stop_play!, apply_speed!, centre = centre_obs, centre_box, centre_go_btn, set_centre!, apply_centre!, day_slider, day_commit, day_live, next_btn, prev_btn, var_menu, cmap_menu, map_menu, series_menu, mode_menu, nday_menu, class_menu, range_box, loc_box, go_btn, extremes_on, anom_level_box, sst_level_box, group_btns, open_group, tools, poly_series_btn, poly_series_busy, export_btns, load_day!, select_at!, go_to_location!, apply_range!, apply_point_series!, apply_region_series!, refresh_series!, update_details!, run_export, log_activity!, notice!, map_shown, map_used, map_source, map_sources, sel_variable, map_status, map_loaded, refusal, clamping, activity, activity_lines_obs, series_source, series_mode, nday, classify, raw_series, series_shown, series_kind, series_title, series_insert_obs, series_desc, series_where, series_tag, details_text, details_win, activity_win, view_range, anom_level, sst_level, ov, poly_stat_text, select_epoch, cursor_text, last_export, provenance, zarr_cov, req_xy, box_xy, controls, ax_ts, ax_sst, ax_pdf2, cbar, hm, cmap, series_pts, sst_pts, series_col, pdf1, pdf2, density_two)
+    handles = (; series_ylabel, ts_height, ylabel_text, ylabel_size, marks_toggle, anom_color, sst_color, poly_color, cursor_inset, play_btn, stop_btn, cycle_toggle, speed_hint, speed_box, speed_go_btn, playing, play_speed, start_play!, stop_play!, apply_speed!, centre = centre_obs, centre_box, centre_go_btn, set_centre!, apply_centre!, day_slider, day_commit, day_live, next_btn, prev_btn, var_menu, cmap_menu, map_menu, series_menu, mode_menu, nday_menu, class_menu, range_box, loc_box, go_btn, extremes_on, anom_level_box, sst_level_box, group_btns, open_group, tools, poly_series_btn, poly_series_busy, export_btns, load_day!, select_at!, go_to_location!, apply_range!, apply_point_series!, apply_region_series!, refresh_series!, update_details!, run_export, log_activity!, notice!, map_shown, map_used, map_source, map_sources, sel_variable, map_status, map_loaded, refusal, clamping, activity, activity_lines_obs, series_source, series_mode, nday, classify, raw_series, series_shown, series_kind, series_title, series_insert_obs, series_desc, series_where, series_tag, details_text, details_win, activity_win, view_range, anom_level, sst_level, ov, poly_stat_text, select_epoch, cursor_text, last_export, provenance, zarr_cov, req_xy, box_xy, controls, ax_ts, ax_sst, ax_pdf2, cbar, hm, cmap, series_pts, sst_pts, series_col, pdf1, pdf2, density_two)
     return (; fig, ax_map, map_obs, save_clean, export_png, ax_pdf, handles)
 end
 

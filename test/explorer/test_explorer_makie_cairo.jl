@@ -198,8 +198,9 @@ end
     # a new text keeps the offset, clamped: a shorter text never leaves the window empty
     w.offset[] = 11; lines[] = string.("new ", 1:25)
     @test w.offset[] == 6 && first(split(string(w.label.text[]), "\n")) == "new 7" && w.hint.text[] == "6 more above"
-    lines[] = ["only", "two"]; @test w.offset[] == 0 && split(string(w.label.text[]), "\n") == ["only", "two"] && w.hint.text[] == ""
-    lines[] = String[]; @test string(w.label.text[]) == "" && w.offset[] == 0
+    # a short text is padded with empty lines to the height of the window (a Label with valign = :top draws a short text at the bottom of a taller box otherwise)
+    lines[] = ["only", "two"]; rows = split(string(w.label.text[]), "\n"); @test w.offset[] == 0 && rows[1:2] == ["only", "two"] && all(isempty, rows[3:end]) && length(rows) == 19 && w.hint.text[] == ""
+    lines[] = String[]; @test all(isempty, split(string(w.label.text[]), "\n")) && w.offset[] == 0
     # the caller can share the offset (an Activity reset to the top: offset[] = 0)
     lines[] = string.("x", 1:40); w.offset[] = 15; w.offset[] = 0; @test first(split(string(w.label.text[]), "\n")) == "x1"
     @test_throws MethodError add_scroll_text!(g, ["not an observable"])

@@ -17,7 +17,7 @@ using .AppFixtures
 
 # The handles the tests below read (every `h.<name>`). Pinned by name, so adding a handle to the figure does not break the suite; removing or renaming one does.
 # (It used to be `length(h) == 86`.)
-const HANDLE_NAMES = (:marks_toggle, :anom_color, :sst_color, :poly_color, :cursor_inset, :activity, :anom_level, :anom_level_box, :apply_range!, :ax_sst, :ax_ts, :box_xy, :clamping, :play_btn, :stop_btn, :cycle_toggle, :speed_hint, :speed_box, :speed_go_btn, :playing, :play_speed, :start_play!, :stop_play!, :apply_speed!, :centre, :centre_box, :centre_go_btn, :set_centre!, :apply_centre!, :class_menu, :classify, :controls, :cursor_text, :day_live, :day_slider, :density_two, :details_text, :extremes_on, :go_btn, :group_btns, :last_export, :loc_box, :map_loaded, :map_shown, :map_source, :map_sources, :map_status, :map_used, :mode_menu, :nday, :nday_menu, :notice!, :open_group, :ov, :pdf1, :pdf2, :poly_series_btn, :poly_series_busy, :poly_stat_text, :range_box, :raw_series, :refusal, :req_xy, :sel_variable, :select_at!, :select_epoch, :series_col, :series_desc, :series_insert_obs, :series_kind, :series_menu, :series_mode, :series_pts, :series_shown, :series_source, :series_tag, :series_title, :series_where, :sst_level, :sst_level_box, :sst_pts, :tools, :var_menu, :view_range, :zarr_cov)
+const HANDLE_NAMES = (:series_ylabel, :ts_height, :ylabel_text, :ylabel_size, :marks_toggle, :anom_color, :sst_color, :poly_color, :cursor_inset, :activity, :anom_level, :anom_level_box, :apply_range!, :ax_sst, :ax_ts, :box_xy, :clamping, :play_btn, :stop_btn, :cycle_toggle, :speed_hint, :speed_box, :speed_go_btn, :playing, :play_speed, :start_play!, :stop_play!, :apply_speed!, :centre, :centre_box, :centre_go_btn, :set_centre!, :apply_centre!, :class_menu, :classify, :controls, :cursor_text, :day_live, :day_slider, :density_two, :details_text, :extremes_on, :go_btn, :group_btns, :last_export, :loc_box, :map_loaded, :map_shown, :map_source, :map_sources, :map_status, :map_used, :mode_menu, :nday, :nday_menu, :notice!, :open_group, :ov, :pdf1, :pdf2, :poly_series_btn, :poly_series_busy, :poly_stat_text, :range_box, :raw_series, :refusal, :req_xy, :sel_variable, :select_at!, :select_epoch, :series_col, :series_desc, :series_insert_obs, :series_kind, :series_menu, :series_mode, :series_pts, :series_shown, :series_source, :series_tag, :series_title, :series_where, :sst_level, :sst_level_box, :sst_pts, :tools, :var_menu, :view_range, :zarr_cov)
 
 # The geometry in these tests (clicks, polygon vertices, display longitudes such as 150 or 205) was written for the map centred on 20 degE
 # (-160...200). They build with centre = 20 unless a test says otherwise; the default centre (-160) and 180 have their own testsets at the end.
@@ -303,7 +303,7 @@ acc_button(app) = only(filter(b -> b isa Makie.Button && b.label[] == "Accept", 
     @test count(==(:blue), h.series_col[]) == 4 && count(==(:red), h.series_col[]) == 2          # days at or above the threshold 0.1 are red
     @test h.series_tag[] == "native_205.125E_25.125N" && h.series_where[] == "Native 0.25° cell at centre (205.125°E, 25.125°N)"
     @test h.series_desc[] == "Daily-climatology anomaly, Native 0.25° cell at centre (205.125°E, 25.125°N)."
-    @test h.ax_ts.ylabel[] == "Daily-climatology anomaly\n(degC, vs 1992–2011 mean)" && h.req_xy[] == Point2f(-154.875, 25.125) && isempty(h.box_xy[])
+    @test h.series_ylabel[] == "Daily-climatology anomaly\n(degC, vs 1992–2011 mean)" && h.req_xy[] == Point2f(-154.875, 25.125) && isempty(h.box_xy[])
     @test h.loc_box.displayed_string[] == "-154.875, 25.125" && h.density_two[] == false
     @test occursin("6 valid days; red 33.3 %", h.pdf1.note[]) && startswith(h.pdf1.note[], "Daily-climatology anomaly\ndaily values")
     @test h.series_shown[] === :anom && h.map_status[] == ""
@@ -327,7 +327,7 @@ end
     # land: no series; the marker moves to the cell, the title says why, the insert is hidden, the status line has the reason
     h.select_at!(100.3, -20.0)
     @test h.series_kind[] === :none && isempty(h.series_pts[]) && isempty(h.series_col[]) && h.series_tag[] == "" && h.series_insert_obs[] == ""
-    @test h.series_title[] == "No native data at this cell (land or ice-masked)" && h.series_shown[] === :sst && h.ax_ts.ylabel[] == "Sea-surface temperature\n(degC)"
+    @test h.series_title[] == "No native data at this cell (land or ice-masked)" && h.series_shown[] === :sst && h.series_ylabel[] == "Sea-surface temperature\n(degC)"
     @test h.req_xy[] == Point2f(100.375, -19.875) && startswith(h.map_status[], "Requested (100.3°E, -20.0°N); native OISST 0.25° cell centre (100.375°E, -19.875°N) has no valid SST")
     @test h.activity[][1].severity === :warning && h.activity[][1].message == h.map_status[] && newest(h, 2)[2] == "Point selected: 100.3°E, 20°S"
     # an ocean cell again: the series and its text come back, and the old message goes
@@ -362,13 +362,13 @@ end
     # Sea-surface temperature alone: the classes still follow the anomaly threshold
     h.mode_menu.i_selected[] = 2
     @test h.series_mode[] === :sst && h.series_shown[] === :sst && isapprox(ys(h), Float64.(Float32[10.1, 10.2, 10.3, 10.4, 10.5, 10.6]); atol = 1e-5)
-    @test h.series_title[] == "Sea-surface temperature (Zarr)" && h.ax_ts.ylabel[] == "Sea-surface temperature\n(degC)" && h.series_desc[] == "Sea-surface temperature, Native 0.25° cell at centre (205.125°E, 25.125°N)."
+    @test h.series_title[] == "Sea-surface temperature (Zarr)" && h.series_ylabel[] == "Sea-surface temperature\n(degC)" && h.series_desc[] == "Sea-surface temperature, Native 0.25° cell at centre (205.125°E, 25.125°N)."
     @test count(==(:red), h.series_col[]) == 2 && startswith(h.pdf1.note[], "Sea-surface temperature\ndaily values") && h.density_two[] == false
     @test h.ax_sst.yticklabelsvisible[] == false
     # both: the SST on the right-hand axis and a second density panel, each series in its own band of the panel
     h.mode_menu.i_selected[] = 3
     @test h.series_shown[] === :both && length(h.series_pts[]) == 6 && length(h.sst_pts[]) == 6 && h.density_two[] == true && h.ax_sst.yticklabelsvisible[] == true
-    @test h.series_title[] == "Daily-climatology anomaly and sea-surface temperature (Zarr)" && h.ax_ts.ylabel[] == "Daily-climatology anomaly\n(degC, vs 1992–2011 mean)"
+    @test h.series_title[] == "Daily-climatology anomaly and sea-surface temperature (Zarr)" && h.series_ylabel[] == "Daily-climatology anomaly\n(degC, vs 1992–2011 mean)"
     @test h.pdf2.note[] == "Sea-surface temperature\n(right axis)\n6 valid days" && startswith(h.pdf1.note[], "Daily-climatology anomaly\ndaily values")
     function band(pts, b0, b1)                                                                   # the limits that put the values in the band [b0, b1] of the axis
         lo, hi = extrema(Float64[p[2] for p in pts]); S = (hi - lo) / (b1 - b0)
@@ -1130,6 +1130,37 @@ end
     # the MP4 button is not shown (its code and the export still work: see the MP4 testset)
     @test !h.export_btns.video.blockscene.visible[] && h.export_btns.video.label[] == "Save animation as MP4"
     h.open_group[] = 5; @test !h.export_btns.video.blockscene.visible[] && h.export_btns.polygon.blockscene.visible[]          # opening the Export group does not bring it back
+    @test colorbuffer(app.fig) isa AbstractMatrix
+end
+
+@testset "step A: the y label on one line, Details and Activity filled to their width" begin
+    app = build(); h = app.handles; colorbuffer(app.fig)
+    # the y label: the whole text on one line at a size that fits the panel; two rows only when nothing fits
+    H = h.ts_height[]; @test H > 100 && H == h.ax_ts.scene.viewport[].widths[2] - 8
+    h.series_mode[] = :sst; h.mode_menu.i_selected[] = 2
+    @test h.series_ylabel[] == "Sea-surface temperature\n(degC)" && h.ylabel_text[] == "Sea-surface temperature (degC)" && 10 <= h.ylabel_size[] <= 16 &&
+          ExplorerCore.text_width(h.ylabel_text[], h.ylabel_size[]) <= H && h.ax_ts.ylabel[] == h.ylabel_text[] && h.ax_ts.ylabelsize[] == h.ylabel_size[]
+    h.mode_menu.i_selected[] = 1
+    # the anomaly label (the whole name is 253 px at size 10) is too long for this 214 px panel: the abbreviated words on ONE line, not two rows
+    @test h.ylabel_text[] == "Daily-clim. anomaly (degC, vs 1992–2011)" && h.ylabel_size[] == 11 && !occursin('\n', h.ylabel_text[])
+    @test h.series_title[] == "Daily-climatology anomaly (Zarr)" || !occursin("clim.", h.series_title[])           # the quantity name stays whole in the title
+    @test h.ylabel_text[] == ExplorerCore.ylabel_fit(h.series_ylabel[], H).text && h.ylabel_size[] == ExplorerCore.ylabel_fit(h.series_ylabel[], H).fontsize
+    # the label follows the panel: a shorter panel (the row of the figure is fixed at a smaller height) gives a smaller size or the shorter wording
+    full(txt) = replace(txt, "\n" => " ")
+    rowsize!(app.fig.layout, 2, Fixed(150)); colorbuffer(app.fig)
+    H2 = h.ts_height[]; @test H2 < H && h.ylabel_text[] == ExplorerCore.ylabel_fit(h.series_ylabel[], H2).text && h.ylabel_size[] == ExplorerCore.ylabel_fit(h.series_ylabel[], H2).fontsize
+    @test (h.ylabel_text[] != full(h.series_ylabel[])) || h.ylabel_size[] <= 11                                  # not at the size of the tall panel
+    rowsize!(app.fig.layout, 2, Fixed(400)); colorbuffer(app.fig)
+    H3 = h.ts_height[]; @test H3 > H && h.ylabel_text[] == ExplorerCore.ylabel_fit(h.series_ylabel[], H3).text
+    @test ExplorerCore.text_width(h.ylabel_text[], h.ylabel_size[]) <= H3 || occursin('\n', h.ylabel_text[])
+    # Details and Activity: the lines are as wide as the window allows, no wider
+    for t in (h.details_text[], join(["Details line number $k, a few words more to fill" for k in 1:30], "\n"))
+        L = ExplorerCore.wrap_px(t, ExplorerCore.TEXT_PX, ExplorerCore.TEXT_FS)
+        @test all(l -> ExplorerCore.text_width(l, ExplorerCore.TEXT_FS) <= ExplorerCore.TEXT_PX, L)
+    end
+    for k in 1:6; h.log_activity!(:info, "Entry $k: " * join(fill("words", 14), " ")); end
+    lines = h.activity_lines_obs[]; @test length(lines) > 6 && all(l -> ExplorerCore.text_width(l, ExplorerCore.TEXT_FS) <= ExplorerCore.TEXT_PX, lines)
+    h.open_group[] = 6; @test h.details_win.label.width[] == 258; h.open_group[] = 7; @test h.activity_win.label.width[] == 258             # the window is 258 px wide when its group is open
     @test colorbuffer(app.fig) isa AbstractMatrix
 end
 

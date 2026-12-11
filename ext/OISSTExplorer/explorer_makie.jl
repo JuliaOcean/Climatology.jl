@@ -206,7 +206,8 @@ function add_scroll_text!(grid, lines::Makie.Observable; row = 1, nlines = 18, w
     height = ceil(Int, nlines * line_h)
     win = Makie.lift((l, o) -> ExplorerCore.window_lines(l, o, nlines), lines, offset)
     Makie.on(w -> (w.offset == offset[] || (offset[] = w.offset); nothing), win)
-    label = Makie.Label(grid[row, 1:3], Makie.lift(w -> join(w.visible, "\n"), win); fontsize = fs, halign = :left, valign = :top, justification = :left,
+    # The text is padded with empty lines to the window height: a Label with `valign = :top` still draws a short text at the bottom of a taller box.
+    label = Makie.Label(grid[row, 1:3], Makie.lift(w -> join(vcat(w.visible, fill("", max(0, nlines - length(w.visible)))), "\n"), win); fontsize = fs, halign = :left, valign = :top, justification = :left,
         word_wrap = false, tellwidth = false, tellheight = false, width = width, height = height)
     strip = Makie.GridLayout(grid[row + 1, 1:3]; halign = :left, tellwidth = false)
     up = Makie.Button(strip[1, 1]; label = "▲", fontsize = fs, height = 16, width = 24, padding = (2, 2, 0, 0))

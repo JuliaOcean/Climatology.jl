@@ -259,6 +259,45 @@ end
     @test mark_colors(ramp, (0.0, 1.0); anom_level = 0.05, anom_same = false).anom == mark_colors(ramp, (0.0, 1.0)).anom                        # a different field on the map: the whole colormap
 end
 
+@testset "text in pixels: text_width, wrap_px, activity_lines_px, ylabel_fit" begin
+    # widths: proportional to the font size, Helvetica's advance widths, a little extra
+    @test text_width("", 9) == 0 && text_width("iiii", 10) < text_width("MMMM", 10) && text_width("abc", 18) ≈ 2 * text_width("abc", 9)
+    @test isapprox(text_width("0123456789", 10), 10 * 0.556 * 10 * 1.03; atol = 1e-9)                              # ten digits at 556 / 1000 em
+    @test text_width("Sea-surface temperature (degC)", 16) < 250 && text_width("é°C…", 9) > 0                       # non-ASCII characters are known
+    @test isapprox(text_width("\u4e2d", 10), 10 * 0.6 * 1.03)                                                          # an unknown character counts 600
+    # wrapping: every line fits, the words are kept in order, a line is broken at a space, and ordinary text fills more than 44 characters
+    txt = "Native Zarr store: ~/work/code/claude_code/Bonito_dev1/OISST_ZARR_OUT (read only); covers 1982-01-01 to 2026-12-02"
+    L = wrap_px(txt, 252, 9); @test all(l -> text_width(l, 9) <= 252, L) && join(L, " ") == txt && length(L) < length(wrap_lines(txt, 44))
+    @test maximum(length, L) > 44 && wrap_px("a b c", 252) == ["a b c"] && wrap_px("one\n\ntwo", 252) == ["one", "", "two"] && wrap_px("", 100) == [""]
+    @test wrap_px("a    b", 100) == ["a b"] && wrap_px("   ", 100) == [""]
+    w = wrap_px("W" ^ 40, 100, 9); @test all(l -> text_width(l, 9) <= 100 || length(l) == 1, w) && join(w) == "W" ^ 40 && length(w) > 1                # a word wider than the line is cut
+    @test wrap_px("W", 1, 9) == ["W"]                                                                              # one character at least, never an endless loop
+    @test_throws ArgumentError wrap_px("a", 0)
+    narrow = wrap_px(txt, 120, 9); wide = wrap_px(txt, 400, 9); @test length(narrow) > length(wide) && all(l -> text_width(l, 9) <= 120, narrow)   # the width is what counts
+    # activity: the same layout as activity_lines (time, tag, indented continuation, at most `maxlines`, "…"), measured in pixels
+    t0 = DateTime(2026, 12, 10, 10, 0)
+    log = activity_add(ActivityEntry[], :info, "first", time = t0)
+    @test activity_lines_px(ActivityEntry[]) == ["No events yet."] && activity_lines_px(log) == ["10:00 info first"]
+    long = activity_add(ActivityEntry[], :refusal, join(fill("The provided anomaly is only in the NetCDF files;", 4), " "); time = t0)
+    ll = activity_lines_px(long); @test length(ll) == 3 && startswith(ll[1], "10:00 refused ") && startswith(ll[2], "  ") && endswith(ll[3], "…") && all(l -> text_width(l, 9) <= 252, ll)
+    mid = activity_lines_px(activity_add(ActivityEntry[], :warning, "w " ^ 150; time = t0); maxlines = 2); @test length(mid) == 2 && endswith(mid[2], "…")
+    @test all(l -> text_width(l, 9) <= 252, activity_lines_px(activity_add(ActivityEntry[], :info, "W" ^ 300; time = t0)))
+    # the y label: one line at the biggest size that fits; two rows at the smallest only when nothing fits
+    sst = "Sea-surface temperature\n(degC)"; anom = "Daily-climatology anomaly\n(degC, vs 1992–2011 mean)"
+    r = ylabel_fit(sst, 5000); @test r.text == "Sea-surface temperature (degC)" && r.fontsize == 16
+    r = ylabel_fit(sst, 260); @test !occursin('\n', r.text) && text_width(r.text, r.fontsize) <= 260 && r.fontsize >= 10
+    ra = ylabel_fit(anom, 300); @test !occursin('\n', ra.text) || ra.fontsize >= 10
+    one = replace(anom, "\n" => " ")
+    @test text_width(one, 10) > 214 && text_width(one, 16) > 400                                                    # the full name on one line is 253 px at size 10: too long for a 214 px panel
+    rb = ylabel_fit(anom, 214); @test rb.text == "Daily-clim. anomaly (degC, vs 1992–2011)" && rb.fontsize == 11 && text_width(rb.text, 11) <= 214           # too long for 214 px: the abbreviated words, on one line
+    rc = ylabel_fit(anom, 150); @test rc.text == anom && rc.fontsize == 11 && maximum(text_width(x, rc.fontsize) for x in split(anom, '\n')) <= 150   # a very short panel: two rows, the font shrunk
+    @test ylabel_short("Daily-climatology anomaly (degC, vs 1992–2011 mean)") == "Daily-clim. anomaly (degC, vs 1992–2011)" && ylabel_short("Sea-surface temperature (degC)") == "Sea-surface temperature (degC)"
+    @test ylabel_fit(anom, 300).text == one && ylabel_fit(anom, 300).fontsize == 11                                  # with 300 px the whole name fits on one line at size 11
+    @test ylabel_fit(anom, 20) == (text = anom, fontsize = 10)
+    @test ylabel_fit(anom, 5000).fontsize == 16 && !occursin('\n', ylabel_fit(anom, 5000).text)
+    @test_throws MethodError ylabel_fit(anom)
+end
+
 @testset "png export helpers" begin
     # rect = (x0, y0, x1, y1), origin at the bottom left; image row 1 is the top
     r, c = crop_ranges((0, 0, 100, 50), (100, 50), (50, 100)); @test r == 1:50 && c == 1:100          # the whole figure
