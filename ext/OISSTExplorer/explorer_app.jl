@@ -1,4 +1,4 @@
-# The interactive OISST Explorer figure as a function ("build_explorer"): all the Makie wiring (map, series, density, the seven control groups,
+# The interactive OISST Explorer figure as a function ("build_explorer"): all the Makie wiring (map, series, density, the eight control groups,
 # selection tools, exports), with no data access of its own. The data come in as arguments, so a test can pass fakes (see test_explorer_app.jl) and the
 # `define_explorer` passes the real ones. Part of the extension ClimatologyOISSTExplorerExt (loaded with Makie): this method extends the stub
 # `Climatology.OISSTExplorer.build_explorer`, whose docstring describes the arguments.
@@ -17,7 +17,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     oisst_days = days; oisst_adapter = adapter; oisst_source = source   # the names the body below uses
     explorer_core = ExplorerCore; explorer_makie = ExplorerMakie
     # Layout: a landscape 2x2 dashboard, 1200 x 776, about 60 / 40 in width and in height.
-    #   top left: the map and its colorbar          top right: the seven control groups (Map, Series, Selection, Analysis / overlays, Export, Details, Activity)
+    #   top left: the map and its colorbar          top right: the eight control groups (Data, Time, Locations, Display, Analysis, Export, Details, Activity)
     #   bottom left: the time series, with the narrow vertical date slider at its right edge     bottom right: probability density
     # Under the plots: a short status line (progress and transient messages only; third row). The full provenance and the activity log are the Details and
     # Activity groups of the control column. The map is DataAspect (2:1), so its column is sized 2:1 against the row height.
@@ -51,7 +51,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     # Activity log: what happened, newest first, in memory only (never in a snapshot): exports, warnings, refusals, data and source
     # changes. `log_activity!` is the one way in; `notice!` also writes the status line. Nothing here is called for pointer, hover, slider or date moves.
     activity = Observable(explorer_core.ActivityEntry[])
-    activity_lines_obs = lift(explorer_core.activity_lines, activity)   # the whole log as wrapped lines for the Activity window (up to 3 lines per entry)
+    activity_lines_obs = lift(l -> explorer_core.activity_lines_px(l), activity)   # the whole log as lines filled to the window width (up to 3 lines per entry)
     function log_activity!(severity, message; dedupe = false)
         activity[] = explorer_core.activity_add(activity[], severity, message; dedupe = dedupe)
         return nothing
@@ -76,13 +76,14 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     box_xy = Observable(Point2f[])
     # Fixed-value contour overlays (independent of the base map field). `nothing` = Off. Each overlay has its own
     # field (monthly-climatology anomaly, absolute SST), level, data and visibility; they are updated in place.
-    ANOM_CONTOUR_COLOR, SST_CONTOUR_COLOR = :black, :white
+    # Their colours, and the polygon's, follow the colormap (explorer_core.mark_colors, set after the map is built); the start values are only placeholders.
+    anom_color, sst_color, poly_color = Observable{Any}(:black), Observable{Any}(:white), Observable{Any}(:magenta)
     anom_level = Observable{Union{Nothing,Float64}}(nothing)
     sst_level = Observable{Union{Nothing,Float64}}(nothing)
     # The map's x label names the active contours (and their colours), so the picture explains itself.
     anom_info, sst_info = Observable(""), Observable("")   # "" or a short note, e.g. level outside the data range
-    map_xlabel = lift(anom_level, sst_level, anom_info, sst_info) do a, s, ai, si
-        explorer_core.contour_xlabel(((explorer_core.NAME_ANOM_MONTHLY, a, ANOM_CONTOUR_COLOR, ai), ("SST", s, SST_CONTOUR_COLOR, si)))
+    map_xlabel = lift(anom_level, sst_level, anom_info, sst_info, anom_color, sst_color) do a, s, ai, si, ac, sc
+        explorer_core.contour_xlabel(((explorer_core.NAME_ANOM_MONTHLY, a, ac, ai), ("SST", s, sc, si)))
     end
 
     top = GridLayout(fig[1, 1:2]; tellwidth = false, tellheight = false, halign = :left)   # map | colorbar (top left)
@@ -96,27 +97,34 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     explorer_makie.add_geo_frame!(ax_map)   # ticks (45° / 10°, labels wrapped to -180...180) and grid lines at the ticks
     # Contour overlays: one fixed-colour line plot each (never swapped), fed by observables. The data starts as an
     # all-NaN grid and the plots start hidden; they are filled only when a level is entered.
-    ov = explorer_makie.add_contour_overlays!(ax_map, map_lon_obs, map_lat, ((:anom, ANOM_CONTOUR_COLOR), (:sst, SST_CONTOUR_COLOR)))
-    # Controls: one compact column in the top right cell, in seven groups stacked as rows (Map, Series, Selection,
-    # Analysis / overlays, Export, Details, Activity), each a small header bar and then (label | widget) lines. The vertical day slider sits at the
+    ov = explorer_makie.add_contour_overlays!(ax_map, map_lon_obs, map_lat, ((:anom, anom_color), (:sst, sst_color)))
+    # Controls: one compact column in the top right cell, in eight groups stacked as rows (Data, Time, Locations,
+    # Display, Analysis, Export, Details, Activity), each a small header bar and then (label | widget) lines. The vertical day slider sits at the
     # right edge of the time series (bottom left). Everything lives in the figure (no Pluto @bind), so using a control
     # never reruns a notebook cell.
     fs, hgt = 10, 18
+    # One width for the whole column: the header bars and the Locations and Export rows are PANEL_W wide, the labels take LABEL_W and every menu and text box starts at the same
+    # x (left aligned) and is WIDGET_W wide (the longest menu entry, "Monthly-climatology anomaly", is about 133 px at this font size).
+    PANEL_W, LABEL_W, WIDGET_W = 260, 92, 160
+    PAUSE_LABEL = "Pause"             # not "⏸ Pause": Makie's fonts have no ⏸ and drawing it raises an error (▶ is fine)
     controls = GridLayout(fig[1, 1:3]; tellwidth = false, tellheight = false, valign = :top, halign = :right)   # top right, over the width of the density column and beyond
     group_grids = GridLayout[]
-    GROUP_NAMES = ("Map", "Series", "Selection", "Analysis / overlays", "Export", "Details", "Activity")   # Details and Activity stay the last two
+    GROUP_NAMES = ("Data", "Time", "Locations", "Display", "Analysis", "Export", "Details", "Activity")   # Details and Activity stay the last two
     group_btns = Makie.Button[]
     function control_group(i, name)      # -> the grid for the (label | widget | extra) lines of group `i`
         g = GridLayout(controls[i, 1]; halign = :left, tellwidth = true)
-        push!(group_btns, Makie.Button(g[1, 1]; label = "▸ " * name, fontsize = fs, height = 16, width = 260,
+        push!(group_btns, Makie.Button(g[1, 1]; label = "▸ " * name, fontsize = fs, height = 16, width = PANEL_W,
             padding = (4, 2, 0, 0), halign = :left))
         body = GridLayout(g[2, 1]; halign = :left)
-        colsize!(body, 1, Fixed(80))
+        colsize!(body, 1, Fixed(LABEL_W))
         push!(group_grids, g)
         return body
     end
     bodies = [control_group(i, n) for (i, n) in enumerate(GROUP_NAMES)]   # the (label | widget | extra) grid of every group, in order; the accordion loops run over these
-    g_map, g_series, g_sel, g_ana, g_exp, g_det, g_act = bodies           # names for the groups that the code below fills
+    g_data, g_time, g_sel, g_disp, g_ana, g_exp, g_det, g_act = bodies    # names for the groups that the code below fills
+    # What is where: Data = Field, Map, Shows, Time series (the choices of what is shown and where it is read from); Time = the Dates range and the running mean, then the
+    # animation (Play, Cycle, Speed); Locations = point, polygon and the location box (g_sel); Display = Colormap, Central longitude, Marks; Analysis = marine
+    # extremes, Classify and the two contour levels.
 
     ndays = length(oisst_days.dates)
     start_day = oisst_adapter.mod.start_index(oisst_adapter.data)   # the last Zarr day when the store opened, else the newest day
@@ -137,25 +145,24 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     rowgap!(slider_grid, 4)
     on(_ -> set_close_to!(day_slider, day_slider.value[] - 1), prev_btn.clicks)
     on(_ -> set_close_to!(day_slider, day_slider.value[] + 1), next_btn.clicks)
-    Label(g_map[1, 1], "Field:"; fontsize = fs, halign = :right)
-    var_menu = Menu(g_map[1, 2]; fontsize = fs, height = hgt, width = 160, textpadding = (4, 4, 2, 2),
+    Label(g_data[1, 1], "Field:"; fontsize = fs, halign = :right)
+    var_menu = Menu(g_data[1, 2]; fontsize = fs, height = hgt, width = WIDGET_W, halign = :left, textpadding = (4, 4, 2, 2),
         dropdown_arrow_size = 8, default = 1,   # (label, value) tuples: the menu's selection stays the internal variable name
         options = [(explorer_core.NAME_ANOM_MONTHLY, "anom_recompute"), (explorer_core.NAME_ANOM_PROVIDED, "anom"), (explorer_core.NAME_SST, "sst")])
-    Label(g_map[3, 1], "Colormap:"; fontsize = fs, halign = :right)
-    cmap_menu = Menu(g_map[3, 2]; fontsize = fs, height = hgt, width = 135, textpadding = (4, 4, 2, 2),
+    Label(g_disp[1, 1], "Colormap:"; fontsize = fs, halign = :right)
+    cmap_menu = Menu(g_disp[1, 2]; fontsize = fs, height = hgt, width = WIDGET_W, halign = :left, textpadding = (4, 4, 2, 2),
         dropdown_arrow_size = 8, prompt = "default",
         options = [:default, :viridis, :inferno, :magma, :plasma, :turbo, :thermal, :balance, :curl, :RdBu])
     on(cmap_menu.selection) do s
         map_obs.cmap_choice[] = s isa Pair ? last(s) : s   # plain names; unwrap a pair just in case
     end
-    # Centre of the map: the longitude (degE) in the middle of the 360 degrees shown, typed like the date range or the location: a value, then Enter or Go.
+    # Centre of the map: the longitude (degE) in the middle of the 360 degrees shown, typed like the date range or the location: a value, then Enter (or a click elsewhere).
     # Empty = the default. The text is always the wrapped value (-160, 20, 180), whatever was typed. Changing it is `set_centre!` (below), which moves
     # everything drawn on the map.
-    Label(g_map[4, 1], "Centre:"; fontsize = fs, halign = :right)
+    Label(g_disp[2, 1], "Central longitude:"; fontsize = fs, halign = :right)
     centre_text(c) = _num_frame(explorer_core.wrap180(c))
-    centre_box = Textbox(g_map[4, 2]; width = 110, height = 18, fontsize = fs, textpadding = (6, 6, 4, 4), placeholder = "longitude °E",
+    centre_box = Textbox(g_disp[2, 2]; width = WIDGET_W, halign = :left, height = 18, fontsize = fs, textpadding = (6, 6, 4, 4), placeholder = "longitude °E",
         stored_string = centre_text(centre), displayed_string = centre_text(centre))
-    centre_go_btn = Makie.Button(g_map[4, 3]; label = "Go", fontsize = fs, height = hgt, width = 26, padding = (2, 2, 2, 2))
     syncing_centre = Ref(false)
     function set_centre_text!(c)    # stored and displayed must match (else the text is drawn in the placeholder grey)
         syncing_centre[] = true
@@ -170,19 +177,22 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     # for a click, and nothing else changes (the series is the full record). One task steps the slider, waits what is left of 1/fps, and re-reads the
     # speed box every frame (a new speed applies at once). It ends at the last day (unless Cycle is on), at Stop, or when a frame does not show the day asked for (the end of the
     # Zarr store, a refused field): the Activity says which. ▶ at the last day starts again from the first day of the range.
-    Label(g_map[5, 1], "Play:"; fontsize = fs, halign = :right)
-    play_btn = Makie.Button(g_map[5, 2]; label = "▶ Play", fontsize = fs, height = hgt, width = 104, padding = (2, 2, 2, 2), halign = :left)
-    stop_btn = Makie.Button(g_map[5, 3]; label = "■", fontsize = fs, height = hgt, width = 26, padding = (2, 2, 2, 2))
-    Label(g_map[6, 1], "Cycle:"; fontsize = fs, halign = :right)
-    cycle_toggle = Toggle(g_map[6, 2]; active = true, height = 14, width = 28, halign = :left)   # at the last day, go back to the first and keep playing
-    Label(g_map[7, 1], "Speed:"; fontsize = fs, halign = :right)   # "frames per second, days per frame"
-    speed_box = Textbox(g_map[7, 2]; width = 110, height = 18, fontsize = fs, textpadding = (6, 6, 4, 4), placeholder = "fps, days/frame",
+    Label(g_time[5, 1], "Play:"; fontsize = fs, halign = :right)
+    play_btn = Makie.Button(g_time[5, 2]; label = "▶ Play", fontsize = fs, height = hgt, width = 90, padding = (2, 2, 2, 2), halign = :left)
+    Label(g_time[6, 1], "Cycle:"; fontsize = fs, halign = :right)
+    cycle_toggle = Toggle(g_time[6, 2]; active = true, height = 14, width = 28, halign = :left)   # at the last day, go back to the first and keep playing
+    Label(g_time[7, 1], "Speed:"; fontsize = fs, halign = :right)   # "frames per second, days per frame"
+    speed_box = Textbox(g_time[7, 2]; width = WIDGET_W, halign = :left, height = 18, fontsize = fs, textpadding = (6, 6, 4, 4), placeholder = "fps, days/frame",
         stored_string = explorer_core.PLAY_DEFAULT_TEXT, displayed_string = explorer_core.PLAY_DEFAULT_TEXT)
-    speed_go_btn = Makie.Button(g_map[7, 3]; label = "Go", fontsize = fs, height = hgt, width = 26, padding = (2, 2, 2, 2))
     playing = Observable(false)
     play_speed = Observable((fps = 5.0, step = 1))                  # what the speed box says now (always a valid pair)
     # The two numbers in words, under the box: what is in use ("5 fps, 1 day per frame"), so a typed "10, 7" is never a guess.
-    speed_hint = Label(g_map[8, 2:3], lift(s -> explorer_core.play_speed_text(s.fps, s.step), play_speed); fontsize = 9, halign = :left, color = :gray40, tellwidth = false)
+    # Marks: the selected point, its 10° box and the polygon on the map. Off hides them (also in the PNGs); while a drawing mode is on the polygon and the
+    # proposed point stay visible, so nobody draws blind.
+    Label(g_disp[3, 1], "Marks:"; fontsize = fs, halign = :right)
+    marks_toggle = Toggle(g_disp[3, 2]; active = true, height = 14, width = 28, halign = :left)
+    marks_on = marks_toggle.active
+    speed_hint = Label(g_time[8, 2], lift(s -> explorer_core.play_speed_text(s.fps, s.step), play_speed); fontsize = 9, halign = :left, color = :gray40, tellwidth = false)
     play_epoch = Ref(0)                                             # counts starts, so a task that was stopped cannot go on
     syncing_speed = Ref(false)
     speed_text(s) = string(_num_frame(s.fps), ", ", s.step)
@@ -202,10 +212,10 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
         set_speed_text!(speed_text(play_speed[]))
         return nothing
     end
-    on(_ -> apply_speed!(speed_box.displayed_string[]), speed_go_btn.clicks)
     on(speed_box.stored_string) do txt
         (syncing_speed[] || txt === nothing) || apply_speed!(txt)
     end
+    explorer_makie.commit_on_blur!(fig, speed_box, apply_speed!)    # Enter or leaving the box applies it; Escape cancels
     function play_bounds()           # the first and the last day the animation runs over, as day indices
         r = day_slider.range[]
         lo, hi = first(r), last(r)
@@ -216,16 +226,16 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     end
     finish_text(hi, cut) = "Animation finished at $(oisst_days.dates[hi])" * (cut ? " (the Zarr store ends there; choose NetCDF files for later dates)" : "")
     export_busy = Ref(false)         # true while an export runs (the MP4 steps the day slider, so Play must not run then)
-    resumable = Ref(false)           # true after a Stop in the middle of the range: the button then says Resume
+    resumable = Ref(false)           # true after a Pause in the middle of the range: the button then says Resume
     on(playing) do p
-        play_btn.label[] = p ? "Playing…" : resumable[] ? "▶ Resume" : "▶ Play"
+        play_btn.label[] = p ? PAUSE_LABEL : resumable[] ? "▶ Resume" : "▶ Play"
         play_btn.buttoncolor[] = p ? RGBf(0.8, 1.0, 0.8) : RGBf(0.94, 0.94, 0.94)
     end
     function stop_play!(why = "")
         playing[] || return nothing
         resumable[] = isempty(why)
         playing[] = false
-        isempty(why) && log_activity!(:info, "Animation stopped at $(oisst_days.dates[day_slider.value[]])")
+        isempty(why) && log_activity!(:info, "Animation paused at $(oisst_days.dates[day_slider.value[]])")
         return nothing
     end
     function start_play!()
@@ -243,8 +253,9 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
         end
         day_slider.value[] >= hi && set_close_to!(day_slider, lo)   # at the end: start from the first day of the range
         play_epoch[] += 1; epoch = play_epoch[]
+        was_paused = resumable[]
         resumable[] = false; playing[] = true
-        log_activity!(:info, "Animation started at $(oisst_days.dates[day_slider.value[]]): $(explorer_core.play_speed_text(play_speed[].fps, play_speed[].step))")
+        log_activity!(:info, "Animation $(was_paused ? "resumed" : "started") at $(oisst_days.dates[day_slider.value[]]): $(explorer_core.play_speed_text(play_speed[].fps, play_speed[].step))")
         @async try
             while playing[] && play_epoch[] == epoch
                 t0 = time()
@@ -277,8 +288,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
         end
         return nothing
     end
-    on(_ -> start_play!(), play_btn.clicks)
-    on(_ -> stop_play!(), stop_btn.clicks)
+    on(_ -> (playing[] ? stop_play!() : start_play!()), play_btn.clicks)   # one button: Play, then Pause, then Resume (no reset; a new Play at the last day starts again)
 
     # Two day observables. `day_live` (the day under the handle) follows the slider while it is dragged (date label and time-series date rule,
     # cheap). `day_commit` changes only when the day is committed: on release after a drag, or at once for a click
@@ -378,22 +388,34 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     # The plain wheel must not zoom: zoom needs Ctrl or Cmd (right-click without moving resets the map view).
     zoom_keys = Makie.Keyboard.left_control | Makie.Keyboard.right_control | Makie.Keyboard.left_super | Makie.Keyboard.right_super
     ax_map.zoombutton = zoom_keys
-    lines!(ax_map, box_xy; color = :black, linewidth = 2)
+    lines!(ax_map, box_xy; color = :black, linewidth = 2, visible = marks_on, inspectable = false)
     # Two-layer marker, readable on every colormap: a black disc under a white one with a black ring around it.
-    scatter!(ax_map, req_xy; marker = :circle, color = :black, markersize = 15)
-    scatter!(ax_map, req_xy; marker = :circle, color = :white, markersize = 8)
+    scatter!(ax_map, req_xy; marker = :circle, color = :black, markersize = 15, visible = marks_on, inspectable = false)
+    scatter!(ax_map, req_xy; marker = :circle, color = :white, markersize = 8, visible = marks_on, inspectable = false)
 
+    # Time axis ticks: explorer_core.year_ticks (whole years, 5 years apart at most); a view of a few weeks or months holds fewer than 3 of them, then Makie's own ticks are used.
+    function series_xticks(a, b)
+        t = explorer_core.year_ticks(a, b)
+        return length(t[1]) >= 3 ? t : Makie.get_ticks(LinearTicks(5), identity, Makie.automatic, a, b)
+    end
     series_ylabel = Observable(ANOM_YLABEL)
     series_ylabel_r = Observable("")
     # Two axes share the one time-series panel (same grid cell, linked x): `ax_sst` (underneath, right-hand
     # y axis) only carries the absolute SST in the "Anomaly + SST" mode; `ax_ts` (on top, transparent) carries
     # the primary series, the zero line and the selected-date rule, and receives the mouse. Neither is ever
     # rebuilt when the display mode changes: only data, visibility and labels are updated.
+    # The y label of the series panel: `series_ylabel` is the text with its two rows (what the panel shows); it is drawn on one line at the largest font size that fits the
+    # height of the panel (explorer_core.ylabel_fit), and on two rows only when no size from 16 down to 10 fits. It follows the panel when its height changes.
+    ts_height = Observable(0.0)                       # the height of the series panel in pixels, set once the axis exists (below)
+    ylabel_both = lift((t, h) -> explorer_core.ylabel_fit(t, h), series_ylabel, ts_height)
+    ylabel_text = lift(f -> f.text, ylabel_both); ylabel_size = lift(f -> f.fontsize, ylabel_both)
     ax_sst = Axis(fig[2, 1]; yaxisposition = :right, ylabel = series_ylabel_r, ylabelsize = 10,
         yticklabelsize = 10, ygridvisible = false, xgridvisible = false)
     hidexdecorations!(ax_sst); hidespines!(ax_sst)
     ax_ts = Axis(fig[2, 1];   # below the map, left of the date slider
-         title = series_title, xlabel = "year", ylabel = series_ylabel, backgroundcolor = :transparent)
+         title = series_title, xlabel = "year", ylabel = ylabel_text, ylabelsize = ylabel_size, backgroundcolor = :transparent,
+         xticks = series_xticks)   # a tick every 1, 2 or 5 years (never more than 5 years apart); Makie's own ticks for a view too short for that
+    on(vp -> (h = Float64(vp.widths[2]) - 8; ts_height[] == h || (ts_height[] = h)), ax_ts.scene.viewport; update = true)   # 8 px of margin; only a change is passed on
     linkxaxes!(ax_ts, ax_sst)
     # Probability-density panel (bottom right): the estimated density of the raw daily values of the series on screen, over
     # the plotted date range, drawn horizontally. Its value axis is the time series' (linked), so the value ranges line up and
@@ -458,20 +480,16 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     extremes_on = Toggle(g_ana[1, 2]; active = true, height = 14, width = 28, halign = :left)
     # How the red/blue colouring classifies a day: each day on its own, or the running-mean series.
     Label(g_ana[2, 1], "Classify:"; fontsize = fs, halign = :right)
-    class_menu = Menu(g_ana[2, 2]; fontsize = fs, height = hgt, width = 135, textpadding = (4, 4, 2, 2),
+    class_menu = Menu(g_ana[2, 2]; fontsize = fs, height = hgt, width = WIDGET_W, halign = :left, textpadding = (4, 4, 2, 2),
         dropdown_arrow_size = 8, default = 1, options = [("Daily values", :raw), ("Smoothed series", :smooth)])
     classify = Observable{Symbol}(:raw)
     on(class_menu.selection) do sel
         s = sel isa Pair ? last(sel) : sel
         s === nothing || (classify[] = Symbol(s))
     end
-    # Row 3: location field + Go, series display mode, running mean (discrete choices)
-    Label(g_sel[6, 1], "Location:"; fontsize = fs, halign = :right)
-    loc_box = Textbox(g_sel[6, 2]; width = 110, height = 18, fontsize = fs, textpadding = (6, 6, 4, 4), placeholder = "lon, lat",
-        stored_string = "-155, 25", displayed_string = "-155, 25")
-    go_btn = Makie.Button(g_sel[6, 3]; label = "Go", fontsize = fs, height = hgt, width = 26, padding = (2, 2, 2, 2))
-    Label(g_series[1, 1], "Shows:"; fontsize = fs, halign = :right)
-    mode_menu = Menu(g_series[1, 2]; fontsize = fs, height = hgt, width = 135, textpadding = (4, 4, 2, 2),
+    # (the Location box and the Polygon series button sit in column 3 of the selection tools' grid, created below)
+    Label(g_data[3, 1], "Shows:"; fontsize = fs, halign = :right)
+    mode_menu = Menu(g_data[3, 2]; fontsize = fs, height = hgt, width = WIDGET_W, halign = :left, textpadding = (4, 4, 2, 2),
         dropdown_arrow_size = 8, default = 1,
         options = [("Daily anomaly", :anom), ("SST", :sst), ("Anomaly + SST", :both)])
     series_mode = Observable{Symbol}(:anom)   # requested; what is actually drawn can fall back to :sst
@@ -479,8 +497,8 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
         s = sel isa Pair ? last(sel) : sel
         s === nothing || (series_mode[] = Symbol(s))
     end
-    Label(g_series[2, 1], "Running mean:"; fontsize = fs, halign = :right)
-    nday_menu = Menu(g_series[2, 2]; fontsize = fs, height = hgt, width = 135, textpadding = (4, 4, 2, 2),
+    Label(g_time[3, 1], "Running mean:"; fontsize = fs, halign = :right)
+    nday_menu = Menu(g_time[3, 2]; fontsize = fs, height = hgt, width = WIDGET_W, halign = :left, textpadding = (4, 4, 2, 2),
         dropdown_arrow_size = 8, default = 1,
         options = [("1 day", 1), ("120 days", 120), ("1 year", 365), ("2 years", 730),
                    ("3 years", 1095), ("4 years", 1460), ("5 years", 1825), ("10 years", 3650)])   # (label, value) tuples; a Pair would print as "label" => value
@@ -494,11 +512,15 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     # The series is plotted for these dates only, the y range fits what is visible, and the day slider is limited to
     # the same days (the map follows the slider as before).
     view_range = Observable{Union{Nothing,Tuple{Date,Date}}}(nothing)
-    Label(g_series[3, 1], "Dates:"; fontsize = fs, halign = :right)
-    range_box = Textbox(g_series[3, 2]; width = 135, height = 18, fontsize = fs, textpadding = (6, 6, 4, 4),
+    Label(g_time[1, 1:2], "Series range"; fontsize = 9, halign = :left, color = :gray40, tellwidth = false)   # sub-headings of the Time group
+    Label(g_time[4, 1:2], "Animation"; fontsize = 9, halign = :left, color = :gray40, tellwidth = false)
+    Label(g_time[2, 1], "Dates:"; fontsize = fs, halign = :right)
+    range_box = Textbox(g_time[2, 2]; width = WIDGET_W, halign = :left, height = 18, fontsize = fs, textpadding = (6, 6, 4, 4),
         placeholder = "full record")
     syncing_range = Ref(false)
+    range_ok = Ref("")              # the text of the range in use: a bad text puts it back
     function set_range_text!(str)   # stored and displayed must match (else the text is drawn in the placeholder grey)
+        range_ok[] = str
         syncing_range[] = true
         range_box.displayed_string[] = str
         range_box.stored_string[] = str
@@ -517,6 +539,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
             set_range_text!("$(days[r.lo]), $(days[r.hi])")
         else
             notice!(:warning, r.message)
+            set_range_text!(range_ok[])      # back to the last valid range
             return nothing
         end
         # A new range can lift the cause of a refusal (a day the Zarr store lacks) while the slider value stays put, so `day_commit` does not fire:
@@ -527,11 +550,12 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     on(range_box.stored_string) do txt
         (syncing_range[] || txt === nothing) || apply_range!(txt)
     end
+    explorer_makie.commit_on_blur!(fig, range_box, apply_range!)
     # Series source. Native = nearest 0.25° cell of the full-record Zarr store (absolute SST only);
     # box = the 10° box mean of the coarse table (anomaly and marine extremes available).
     series_sources = oisst_adapter.mod.point_series_sources(oisst_adapter.data)   # [:native, :box], or [:box] without a Zarr store
-    Label(g_series[4, 1], "Source:"; fontsize = fs, halign = :right)
-    series_menu = Menu(g_series[4, 2]; fontsize = fs, height = hgt, width = 135, textpadding = (4, 4, 2, 2),
+    Label(g_data[4, 1], "Time series:"; fontsize = fs, halign = :right)
+    series_menu = Menu(g_data[4, 2]; fontsize = fs, height = hgt, width = WIDGET_W, halign = :left, textpadding = (4, 4, 2, 2),
         dropdown_arrow_size = 8, default = 1,   # option 1 = native when the Zarr store opened, else the 10° box
         options = [(s === :native ? "Native 0.25° cell" : "10° box mean", s) for s in series_sources])
     # Must start with the same source as the menu's first option (the menu listener only fires on later changes).
@@ -541,8 +565,8 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
         s === nothing || (series_source[] = Symbol(s))
     end
     # Map source (same rule: Zarr first and the start-up default when the store opened, else the NetCDF files).
-    Label(g_map[2, 1], "Source:"; fontsize = fs, halign = :right)
-    map_menu = Menu(g_map[2, 2]; fontsize = fs, height = hgt, width = 135, textpadding = (4, 4, 2, 2),
+    Label(g_data[2, 1], "Map:"; fontsize = fs, halign = :right)
+    map_menu = Menu(g_data[2, 2]; fontsize = fs, height = hgt, width = WIDGET_W, halign = :left, textpadding = (4, 4, 2, 2),
         dropdown_arrow_size = 8, default = 1,
         options = [(s === :zarr ? "Zarr store" : "NetCDF files", s) for s in map_sources])
     on(map_menu.selection) do sel
@@ -708,7 +732,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     cursor_text = lift(day_live, map_shown) do i, sh   # compared with the map ON SCREEN (map_shown), so a refused or failed load shows too
         explorer_core.cursor_readout(oisst_days.dates[i], sh.date)
     end
-    cursor_inset = explorer_makie.add_inset_text!(ax_ts, cursor_text; row = 1)
+    cursor_inset = explorer_makie.add_inset_text!(ax_ts, cursor_text; row = 1, min_chars = 42)   # 42 = the long form, "Cursor: <date>  (map shows <date>)": the box does not change width while a day loads (Play), so the next box stays
     # Where the series is (explorer_core.series_insert): a second small box on the same line, to the right of the cursor readout (so it covers no more of the
     # curve than a single box does), the same style. The full provenance is in Details.
     # It is written with each series (apply_point_series! / apply_region_series!), in place; an empty text hides the box.
@@ -718,28 +742,57 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     # contour is the monthly-climatology anomaly, the SST contour the absolute SST, whichever field the base map shows.
     function level_box!(row, name, target)
         Label(g_ana[row, 1], name; fontsize = fs, halign = :right)
-        tb = Textbox(g_ana[row, 2]; width = 110, height = 18, fontsize = fs, textpadding = (6, 6, 4, 4), placeholder = "off")
-        Label(g_ana[row, 3], "°C"; fontsize = fs, halign = :left)
-        on(tb.stored_string) do txt
-            txt === nothing && return
+        tb = Textbox(g_ana[row, 2]; width = WIDGET_W, halign = :left, height = 18, fontsize = fs, textpadding = (6, 6, 4, 4), placeholder = "off")
+        syncing = Ref(false); ok = Ref("")      # `ok`: the text of the level in use; a bad text puts it back
+        function set_text!(str)
+            ok[] = str
+            syncing[] = true; tb.displayed_string[] = str; tb.stored_string[] = str; syncing[] = false
+        end
+        function apply!(txt)
             t = lowercase(strip(txt))
             if isempty(t) || t == "off"
-                target[] = nothing
+                target[] = nothing; set_text!(String(t))
             elseif (v = tryparse(Float64, t)) !== nothing && isfinite(v)
-                target[] = v
+                target[] = v; set_text!(String(t))
             else
-                notice!(:warning, "Contour level must be a number in °C, or empty / off (got \"$(txt)\").")
+                notice!(:warning, "Contour level must be a number in °C, or empty / off (got \"$(txt)\"); the level stays $(isempty(ok[]) ? "off" : ok[]).")
+                set_text!(ok[])
             end
+            return nothing
         end
+        on(tb.stored_string) do txt
+            (syncing[] || txt === nothing) || apply!(txt)
+        end
+        explorer_makie.commit_on_blur!(fig, tb, apply!)
         tb
     end
-    anom_level_box = level_box!(3, "Mon. anom.:", anom_level)
-    sst_level_box = level_box!(4, "SST contour:", sst_level)
+    anom_level_box = level_box!(3, "Mon. anom. (°C):", anom_level)
+    sst_level_box = level_box!(4, "SST contour (°C):", sst_level)
     # Point selection and polygon drawing (explorer_makie.jl): the buttons, the ring and polygon plots and the left-click
     # handling live there; the notebook only says what Accept does and reacts to a proposed point. Outside a mode a
     # map click does nothing. Clicks and vertices are in display longitude (centre - 180 ... centre + 180); a polygon may cross 0°E, not the edge of the map.
     tools = explorer_makie.add_selection_tools!(fig, ax_map, g_sel; status = map_status, fs = fs, hgt = hgt, centre = centre_obs,
-        on_accept = (lon, lat) -> select_at!(lon, lat))
+        on_accept = (lon, lat) -> select_at!(lon, lat), show = marks_on, color = poly_color)
+    # Location: the box next to Select point / Accept (the same select_at! as a map click), no label and no Go: Enter or a click elsewhere goes there.
+    loc_box = Textbox(tools.grid[1, 3]; width = 110, height = 18, halign = :left, fontsize = fs, textpadding = (6, 6, 4, 4), placeholder = "lon, lat",
+        stored_string = "-155, 25", displayed_string = "-155, 25")
+    colsize!(tools.grid, 3, Fixed(110))
+    colgap!(tools.grid, 5); rowgap!(tools.grid, 2)       # 84 + 5 + 56 + 5 + 110 = the 260 px of the panel
+    # The colours of the two contours and of the polygon outline follow the colormap (explorer_core.mark_colors: the contrast with the colormap, near the level
+    # of a contour when the map shows the same field). Recomputed when the colormap, the colour range, a level or the field on the map changes.
+    function update_mark_colors!(_...)
+        cm = try Makie.to_colormap(cmap[]) catch; return nothing end
+        lums = [explorer_core.relative_luminance(c.r, c.g, c.b) for c in cm]
+        v = map_shown[].variable
+        mc = explorer_core.mark_colors(lums, map_obs.colorrange[]; anom_level = anom_level[], anom_same = v in ("anom", "anom_recompute"),
+                                       sst_level = sst_level[], sst_same = v == "sst")
+        anom_color[] == mc.anom || (anom_color[] = mc.anom)
+        sst_color[] == mc.sst || (sst_color[] = mc.sst)
+        poly_color[] == mc.polygon || (poly_color[] = mc.polygon)
+        return nothing
+    end
+    onany(update_mark_colors!, cmap, map_obs.colorrange, anom_level, sst_level, map_shown)
+    update_mark_colors!()
     pending_xy = tools.pending_xy
     explorer_makie.log_polygon_events!(tools.poly_closed, tools.poly_verts, log_activity!)   # "Polygon closed: N vertices" / "Polygon reopened or cleared"; only a change of `closed` logs
     # Polygon mean (explorer_core.jl): the area-weighted mean of the plotted map field inside a closed polygon, for the day
@@ -768,12 +821,12 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
         return nothing
     end
     onany(update_poly_stat!, tools.poly_verts, tools.poly_closed, map_obs.z)
-    Label(g_sel[4, 1:3], poly_stat_text; fontsize = 9, halign = :left, justification = :left, tellwidth = false)
+    Label(g_sel[3, 1:3], poly_stat_text; fontsize = 9, halign = :left, justification = :left, tellwidth = false)
     update_poly_stat!()
     # Polygon series: the full-record series of the native cells inside the polygon as drawn when the button is pressed (a
     # fixed mask, area-weighted mean SST). The read runs in a task that yields between blocks, so the figure stays alive; the
     # result replaces the series in place, and a later location selection replaces it again.
-    poly_series_btn = Makie.Button(g_sel[5, 1:3]; label = "Polygon series", fontsize = fs, height = hgt, width = 100,
+    poly_series_btn = Makie.Button(tools.grid[2, 3]; label = "Polygon series", fontsize = fs, height = hgt, width = 110,
         padding = (2, 2, 2, 2), halign = :left)
     poly_series_busy = Ref(false)
     on(poly_series_btn.clicks) do _
@@ -816,37 +869,50 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     end
     # Export group: four PNG buttons, one data button, one MP4 button and one GeoJSON (polygon) button. The output folder and the last export are in Details, the results in Activity (and the status line).
     # The buttons only call `run_export` (end of this cell); the folder is checked before anything is created.
+    exg = GridLayout(g_exp[1, 1:3]; halign = :left, tellwidth = false)       # six buttons, two per row, in the width of the panel (the hidden MP4 button is in row 2 of g_exp)
+    xbtn(g, label, w) = Makie.Button(g; label = label, fontsize = 9, height = hgt, width = w, padding = (2, 2, 2, 2), halign = :center)
+    xw = (PANEL_W - 6) ÷ 2
     export_btns = (
-        dashboard = Makie.Button(g_exp[1, 1:3]; label = "Save dashboard as PNG", fontsize = fs, height = hgt, width = 150, padding = (2, 2, 2, 2), halign = :left),
-        dashboard_clean = Makie.Button(g_exp[2, 1:3]; label = "Save clean dashboard PNG", fontsize = fs, height = hgt, width = 150, padding = (2, 2, 2, 2), halign = :left),
-        map = Makie.Button(g_exp[3, 1:3]; label = "Save map as PNG", fontsize = fs, height = hgt, width = 150, padding = (2, 2, 2, 2), halign = :left),
-        series = Makie.Button(g_exp[4, 1:3]; label = "Save series as PNG", fontsize = fs, height = hgt, width = 150, padding = (2, 2, 2, 2), halign = :left),
-        data = Makie.Button(g_exp[5, 1:3]; label = "Save data snapshot (JLD2)", fontsize = fs, height = hgt, width = 150, padding = (2, 2, 2, 2), halign = :left),
-        video = Makie.Button(g_exp[6, 1:3]; label = "Save animation as MP4", fontsize = fs, height = hgt, width = 150, padding = (2, 2, 2, 2), halign = :left),
-        polygon = Makie.Button(g_exp[7, 1:3]; label = "Save polygon as GeoJSON", fontsize = fs, height = hgt, width = 150, padding = (2, 2, 2, 2), halign = :left))
+        dashboard = xbtn(exg[1, 1], "Save dashboard as PNG", xw),
+        dashboard_clean = xbtn(exg[1, 2], "Save clean dashboard PNG", xw),
+        map = xbtn(exg[2, 1], "Save map as PNG", xw),
+        series = xbtn(exg[2, 2], "Save series as PNG", xw),
+        data = xbtn(exg[3, 1], "Save data snapshot (JLD2)", xw),
+        polygon = xbtn(exg[3, 2], "Save polygon as GeoJSON", xw),
+        video = Makie.Button(g_exp[2, 1:3]; label = "Save animation as MP4", fontsize = fs, height = hgt, width = 150, padding = (2, 2, 2, 2), halign = :left))
+    for c in 1:2; colsize!(exg, c, Fixed(xw)); end
+    for r in 1:3; rowsize!(exg, r, Fixed(hgt)); end
+    colgap!(exg, 6); rowgap!(exg, 2)
+    # The MP4 button is hidden for now (the recording is too slow to be useful through the browser): it stays in the figure, so the code and its tests keep working,
+    # but it is not drawn, takes no room (row 2 has height 0) and is left out of the accordion's blocks.
+    explorer_makie.set_block_visible!(export_btns.video, false)
     last_export = Observable("")   # the path of the last successful export ("" = none yet); shown in Details
-    # Details and Activity (groups 6 and 7 of the column): a scrolling window each (add_scroll_text!): 18 lines of at most TEXT_WIDTH_CHARS characters and a 16 px
+    # Details and Activity (groups 6 and 7 of the column): a scrolling window each (add_scroll_text!): 18 lines of at most TEXT_PX pixels and a 16 px
     # strip with the buttons ▲ ▼ and a hint of the hidden lines. The text is wrapped here (wrap_lines), so the line count is known. All blocks have an explicit size, which
     # the accordion (sizes0 below) sets to 0 while the group is closed and puts back when it opens. No wheel scrolling (Pluto page scroll, map zoom).
-    details_lines = lift(t -> explorer_core.wrap_lines(t, explorer_core.TEXT_WIDTH_CHARS), details_text)
+    details_lines = lift(t -> explorer_core.wrap_px(t, explorer_core.TEXT_PX, explorer_core.TEXT_FS), details_text)
     details_win = explorer_makie.add_scroll_text!(g_det, details_lines; nlines = 18)        # Details keeps its offset (clamped) when the text changes
     activity_win = explorer_makie.add_scroll_text!(g_act, activity_lines_obs; nlines = 18)
     on(_ -> (activity_win.offset[] = 0), activity)                                           # a new entry shows at the top (newest first)
-    # Set after the rows exist (gap/size calls on an empty grid do nothing): uniform, compact rows. Selection rows:
-    # 1 point, 2 polygon, 3 polygon note (small text), 4 polygon mean (three small lines), 5 polygon series, 6 location.
-    for g in (g_map, g_series, g_ana), r in 1:size(g)[1]; rowsize!(g, r, Fixed(18)); end
-    for r in (1, 2, 5, 6); rowsize!(g_sel, r, Fixed(18)); end
-    for r in 1:7; rowsize!(g_exp, r, Fixed(18)); end   # seven buttons
-    rowsize!(g_sel, 3, Fixed(13)); rowsize!(g_sel, 4, Fixed(36))
-    rowsize!(g_map, 8, Fixed(12))      # the small text that says what the Speed numbers are
+    # Set after the rows exist (gap/size calls on an empty grid do nothing): uniform, compact rows. Locations rows:
+    # 1 the buttons and the Location box (3 rows of the tools' grid), 2 polygon note (small text), 3 polygon mean (three small lines).
+    for g in (g_data, g_time, g_disp, g_ana), r in 1:size(g)[1]; rowsize!(g, r, Fixed(18)); end
+    rowsize!(g_sel, 1, Fixed(3 * hgt + 2 * 2)); rowsize!(g_sel, 2, Fixed(13)); rowsize!(g_sel, 3, Fixed(36))
+    rowsize!(g_exp, 1, Fixed(3 * hgt + 2 * 2)); rowsize!(g_exp, 2, Fixed(0))   # six buttons shown (3 rows of 2), the hidden MP4 button in a row of no height
+    rowsize!(g_time, 8, Fixed(12))                             # the small text that says what the Speed numbers are
+    rowsize!(g_time, 1, Fixed(12)); rowsize!(g_time, 4, Fixed(12))   # the two sub-headings
     for (g, w) in ((g_det, details_win), (g_act, activity_win)); rowsize!(g, 1, Fixed(w.height)); rowsize!(g, 2, Fixed(16)); end   # text window and button strip
     for g in bodies; rowgap!(g, 2); colgap!(g, 6); end
-    # Accordion: each group header is a toggle and at most one group is open (Selection at the start), so the column
-    # is never taller than one group plus six headers. A closed group has its blocks hidden (not drawn, no mouse
+    # Accordion: each group header is a toggle and at most one group is open (Locations at the start), so the column
+    # is never taller than one group plus seven headers. A closed group has its blocks hidden (not drawn, no mouse
     # events) and its rows at height 0; widgets keep their values. Each group has a fixed open height (lines + gaps).
     set_block_visible! = explorer_makie.set_block_visible!    # these helpers live in explorer_makie.jl
+    rowgap!(g_exp, 1, 0)                       # no gap above the hidden row
     body_h = [sum(g.rowsizes[r] isa Fixed ? g.rowsizes[r].x : 18 for r in 1:size(g)[1]) + 2 * (size(g)[1] - 1) for g in bodies]
+                                               # the hidden row has no height and no gap: the sum above counts one gap more than there is
+    body_h[6] -= 2
     body_blocks = [explorer_makie.blocks_of(g) for g in bodies]
+    body_blocks[6] = filter(b -> b !== export_btns.video, body_blocks[6])   # the hidden button is never shown or sized by the accordion
     # A hidden block still receives mouse events, and the blocks of a closed group lie over those of the open one (the
     # row height is 0 but the widgets keep their size). So a closed group's blocks also get size 0, and their sizes are
     # put back when the group opens.
@@ -869,7 +935,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
         on(_ -> (open_group[] = open_group[] == i ? nothing : i), group_btns[i].clicks)
     end
     rowgap!(controls, 6)                       # between the groups
-    open_group[] = 3                           # Selection open at the start
+    open_group[] = 3                           # Locations open at the start
     colsize!(fig.layout, 3, Fixed(density_two[] ? PDF_W2 : PDF_W))   # density panel: narrow (a third of the width it had), so the time series gets the rest; wider with two panels
     colsize!(fig.layout, 2, Fixed(60))         # vertical date slider, at the right edge of the time series
     colgap!(fig.layout, 1, 12); colgap!(fig.layout, 2, 14)
@@ -910,11 +976,14 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     update_details!()
 
     syncing_loc = Ref(false)
+    loc_ok = Ref("-155, 25")        # the text of the location in use: a bad text puts it back
     last_req = Ref((initial_lon, initial_lat))   # what the user asked for, kept so a source switch re-selects the same request
+    set_loc_text!(str::AbstractString) = (loc_ok[] = str; syncing_loc[] = true; loc_box.displayed_string[] = str; loc_box.stored_string[] = str; syncing_loc[] = false; nothing)
     function set_loc_text!(lon, lat)
         # Stored and displayed strings must match, otherwise the text is drawn in the grey placeholder
         # colour; `syncing_loc` stops the stored_string listener from re-selecting.
         str = string(round(explorer_core.wrap180(lon); digits = 3), ", ", round(lat; digits = 3))   # longitude wrapped to -180...180
+        loc_ok[] = str
         syncing_loc[] = true
         loc_box.displayed_string[] = str
         loc_box.stored_string[] = str
@@ -985,17 +1054,19 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
         vals = length(parts) == 2 ? tryparse.(Float64, parts) : nothing
         if vals === nothing || any(isnothing, vals) || !all(isfinite, vals)
             notice!(:warning, "Location must be two numbers, longitude °E then latitude °N, e.g. -155, 25 or 205, 25 (got \"$(txt)\").")
+            set_loc_text!(loc_ok[])
         elseif !(-89 <= vals[2] <= 89)
             notice!(:warning, "Latitude must be between -89 and 89 (got $(vals[2])).")
+            set_loc_text!(loc_ok[])
         else
             select_at!(mod(vals[1], 360), vals[2])
         end
         return nothing
     end
-    on(_ -> go_to_location!(loc_box.displayed_string[]), go_btn.clicks)
     on(loc_box.stored_string) do txt
         (syncing_loc[] || txt === nothing) || go_to_location!(txt)
     end
+    explorer_makie.commit_on_blur!(fig, loc_box, go_to_location!)
     # Series source: re-select the last request with the other source, in place.
     on(series_source) do _
         log_activity!(:info, "Series source: " * (series_source[] === :native ? "native 0.25° cell" : "10° box mean"))
@@ -1049,10 +1120,10 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
         end
         return nothing
     end
-    on(_ -> apply_centre!(centre_box.displayed_string[]), centre_go_btn.clicks)
     on(centre_box.stored_string) do txt
         (syncing_centre[] || txt === nothing) || apply_centre!(txt)
     end
+    explorer_makie.commit_on_blur!(fig, centre_box, apply_centre!)
     right_down = Ref{Any}(nothing)
     # Right-click without moving resets the view of the map or of the series (left clicks: see the selection tools).
     on(Makie.events(fig).mousebutton, priority = 2) do event
@@ -1233,7 +1304,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     export_png = (run = run_export, map_name = export_map_name, series_name = export_series_name, data_name = export_data_name,
                   dashboard_name = export_dashboard_name, snapshot = data_snapshot, buttons = export_btns, status = map_status,
                   activity = activity, log = log_activity!)
-    handles = (; play_btn, stop_btn, cycle_toggle, speed_hint, speed_box, speed_go_btn, playing, play_speed, start_play!, stop_play!, apply_speed!, centre = centre_obs, centre_box, centre_go_btn, set_centre!, apply_centre!, day_slider, day_commit, day_live, next_btn, prev_btn, var_menu, cmap_menu, map_menu, series_menu, mode_menu, nday_menu, class_menu, range_box, loc_box, go_btn, extremes_on, anom_level_box, sst_level_box, group_btns, open_group, tools, poly_series_btn, poly_series_busy, export_btns, load_day!, select_at!, go_to_location!, apply_range!, apply_point_series!, apply_region_series!, refresh_series!, update_details!, run_export, log_activity!, notice!, map_shown, map_used, map_source, map_sources, sel_variable, map_status, map_loaded, refusal, clamping, activity, activity_lines_obs, series_source, series_mode, nday, classify, raw_series, series_shown, series_kind, series_title, series_insert_obs, series_desc, series_where, series_tag, details_text, details_win, activity_win, view_range, anom_level, sst_level, ov, poly_stat_text, select_epoch, cursor_text, last_export, provenance, zarr_cov, req_xy, box_xy, controls, ax_ts, ax_sst, ax_pdf2, cbar, hm, cmap, series_pts, sst_pts, series_col, pdf1, pdf2, density_two)
+    handles = (; series_ylabel, ts_height, ylabel_text, ylabel_size, marks_toggle, anom_color, sst_color, poly_color, cursor_inset, play_btn, cycle_toggle, speed_hint, speed_box, playing, play_speed, start_play!, stop_play!, apply_speed!, centre = centre_obs, centre_box, set_centre!, apply_centre!, day_slider, day_commit, day_live, next_btn, prev_btn, var_menu, cmap_menu, map_menu, series_menu, mode_menu, nday_menu, class_menu, range_box, loc_box, extremes_on, anom_level_box, sst_level_box, group_btns, open_group, tools, poly_series_btn, poly_series_busy, export_btns, load_day!, select_at!, go_to_location!, apply_range!, apply_point_series!, apply_region_series!, refresh_series!, update_details!, run_export, log_activity!, notice!, map_shown, map_used, map_source, map_sources, sel_variable, map_status, map_loaded, refusal, clamping, activity, activity_lines_obs, series_source, series_mode, nday, classify, raw_series, series_shown, series_kind, series_title, series_insert_obs, series_desc, series_where, series_tag, details_text, details_win, activity_win, view_range, anom_level, sst_level, ov, poly_stat_text, select_epoch, cursor_text, last_export, provenance, zarr_cov, req_xy, box_xy, controls, ax_ts, ax_sst, ax_pdf2, cbar, hm, cmap, series_pts, sst_pts, series_col, pdf1, pdf2, density_two)
     return (; fig, ax_map, map_obs, save_clean, export_png, ax_pdf, handles)
 end
 

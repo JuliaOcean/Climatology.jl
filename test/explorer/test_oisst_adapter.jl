@@ -19,15 +19,40 @@ end
     a.clim[2] = fill(-5.0f0, 4, 3); @test clim_month(a, 2) == fill(-5.0f0, 4, 3)          # read once per month, then cached
 end
 
+# The monthly climatology is a value at the middle of each month; between the middles it is interpolated in time, so it has no step at the end of a month.
+# In the test file month m holds the constant m, so the interpolated value of a day is the (fractional) month number it sits at.
+@testset "clim_weights and clim_field: the climatology interpolated in time" begin
+    @test clim_weights(Date(2021, 1, 16)) == (1, 2, 0.0)                                          # the middle of a 31-day month (15.5 / 31 = 0.5): that month's own value
+    m1, m2, w = clim_weights(Date(2021, 4, 15)); @test (m1, m2) == (3, 4) && isapprox(w, 14.5 / 30 + 0.5; atol = 1e-12)                       # 15 April is half a day before the middle of April: nearly all April
+    m1, m2, w = clim_weights(Date(2021, 4, 16)); @test (m1, m2) == (4, 5) && isapprox(w, 15.5 / 30 - 0.5; atol = 1e-12)                       # 16 April is just after it: April, with a little May
+    @test clim_weights(Date(2021, 4, 1))[1:2] == (3, 4) && clim_weights(Date(2021, 4, 30))[1:2] == (4, 5)                          # the first half of a month leans on the month before
+    @test clim_weights(Date(2021, 1, 3))[1:2] == (12, 1) && clim_weights(Date(2021, 12, 28))[1:2] == (12, 1)                      # December and January wrap
+    for d in (Date(2021, 1, 1), Date(2020, 2, 29), Date(2021, 7, 31), Date(2021, 12, 31))
+        @test 0 <= clim_weights(d)[3] < 1
+    end
+    a = mk(FakeStore(:none))
+    v(d) = clim_field(a, d)[1]
+    @test v(Date(2021, 1, 16)) == 1.0f0 && isapprox(v(Date(2021, 2, 14)), 2.0f0; atol = 0.02) && v(Date(2021, 7, 16)) == 7.0f0           # at the middle of a month: that month's field
+    @test isapprox(v(Date(2021, 4, 30)), 4.4833; atol = 1e-3) && isapprox(v(Date(2021, 5, 1)), 4.5161; atol = 1e-3)               # across the end of April (4 -> 5): 4.48, then 4.52, no jump
+    # no step anywhere between the middles of January and December: one day moves the value by less than a 28-day month's share (1/28)
+    for d in Date(2021, 1, 16):Day(1):Date(2021, 12, 14)
+        @test 0 < v(d + Day(1)) - v(d) < 0.04
+    end
+    @test all(x -> 1 < x < 12, clim_field(a, Date(2020, 12, 31)))                                                                  # December 31 is between December (12) and January (1)
+    @test clim_field(a, Date(2020, 1, 16)) !== a.clim[1] && clim_field(a, Date(2020, 1, 16)) == a.clim[1]                          # a copy of the month's own field
+    nanf = copy(a.clim[3]); nanf[1] = NaN32; a.clim[3] = nanf
+    @test isnan(clim_field(a, Date(2020, 3, 25))[1]) && !isnan(clim_field(a, Date(2020, 3, 25))[2])                                 # missing in one month: missing
+end
+
 @testset "map_field from the Zarr store" begin
     a = mk(FakeStore(:none))
     r = map_field(a, 2, "sst", :zarr)                                  # 2020-02-01 is time index 2 -> 11
     @test r.used === :zarr && !hasproperty(r, :note); @test r.field == fill(11.0f0, 4, 3)
     @test r.colorrange == (-1.0, 31.0) && r.colormap === :thermal && r.title == "Sea-surface temperature, 2020-02-01"
-    r = map_field(a, 2, "anom_recompute", :zarr)                       # February climatology = 2 -> 11 - 2
-    @test r.used === :zarr; @test r.field == fill(9.0f0, 4, 3)
+    r = map_field(a, 2, "anom_recompute", :zarr)                       # 11 minus the climatology of 2020-02-01, interpolated between the middles of January (1) and February (2)
+    @test r.used === :zarr; @test r.field ≈ fill(11.0f0 - Float32(1 + 0.5 / 29 + 0.5), 4, 3)
     @test r.colorrange == (-4.0, 4.0) && r.colormap === :curl && r.title == "Monthly-climatology anomaly, 2020-02-01"
-    r = map_field(a, 1, "anom_recompute", :zarr); @test r.field == fill(10.0f0 - 1.0f0, 4, 3)   # January: climatology 1
+    r = map_field(a, 1, "anom_recompute", :zarr); @test r.field ≈ fill(10.0f0 - Float32(1 + 30.5 / 31 - 0.5), 4, 3)   # 2020-01-31: close to February's value, no step into February
 end
 
 # coverage of the store and the start day
@@ -74,7 +99,7 @@ end
     function fake_map_data(; variable, file, file_climatology)
         push!(calls, (variable, file, file_climatology))
         file == "bad.nc" && error("no such file")
-        (field = Any[1.0, missing, 3.0], colorrange = (0.0, 1.0), colormap = :viridis, title = "file map $variable")
+        (field = reshape(Any[1.0, missing, 3.0, fill(0.0, 9)...], 4, 3), colorrange = (0.0, 1.0), colormap = :viridis, title = "file map $variable")   # a (lon, lat) matrix like the real one; the first three values are read below by linear index
     end
     mk(store) = OISSTAdapterData(; days = days, native = (mod = FakeNative, store = store, dir = "", aligned = true, error = ""),
         file_climatology = clim_file, map_data = fake_map_data)
@@ -83,7 +108,9 @@ end
     r = map_field(a, 2, "sst", :files)
     @test r.used === :files && !hasproperty(r, :note); @test r.field[1] == 1.0f0 && isnan(r.field[2]) && r.field[3] == 3.0f0   # missing -> NaN32
     @test r.title == "file map sst"; @test calls[end] == ("sst", "f2.nc", "")                                       # climatology only for the recomputed anomaly
-    r = map_field(a, 2, "anom_recompute", :files); @test calls[end] == ("anom_recompute", "f2.nc", clim_file)
+    r = map_field(a, 2, "anom_recompute", :files)                                                                    # the file's SST minus the same interpolated climatology as under Zarr
+    @test calls[end] == ("sst", "f2.nc", "") && r.used === :files && r.title == "Monthly-climatology anomaly, 2020-02-01" && r.colorrange == (-4.0, 4.0) && r.colormap === :curl
+    @test r.field[1] ≈ 1.0f0 - Float32(1 + 0.5 / 29 + 0.5) && isnan(r.field[2]) && r.field[3] ≈ 3.0f0 - Float32(1 + 0.5 / 29 + 0.5)
     r = map_field(a, 4, "sst", :files); @test r.used === :files && calls[end][2] == "f4.nc"                          # a day after the Zarr end: files serve it
     r = map_field(a, 2, "anom", :files); @test calls[end][1] == "anom"                                              # the provided anomaly: files only
     # what is allowed under Zarr

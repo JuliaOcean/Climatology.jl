@@ -1,7 +1,8 @@
 # Tests of the interactive figure function `build_explorer` (explorer_app.jl) under CairoMakie, with fake data (no data, no downloads, no browser):
 #   julia --startup-file=no --project=<env with Climatology, CairoMakie, NCDatasets> test/explorer/test_explorer_app.jl
 # The fakes are in test_fixtures.jl (`AppFixtures.app_kwargs`): 9 file days 2020-01-28 to 2020-02-05, a fake Zarr store that ends on 2020-02-02, and the real
-# 1440 x 720 grid. The Zarr map of time index t is 9 + t, the climatology of month m is m, so the anomaly map of 2020-02-02 (index 6, February) is 15 - 2 = 13.
+# 1440 x 720 grid. The Zarr map of time index t is 9 + t, the climatology of month m is m (the value at the middle of the month, interpolated in time between
+# the middles), so the anomaly map of 2020-02-02 (index 6) is 15 minus 1 + (1.5 / 29 + 0.5) = 13.448 (`zanom`, below).
 # A first build takes about 20 s (compilation), the next ones under a second, so each group of tests builds once and reuses the figure.
 # What only a browser can show (mouse events, pixel widths, Pluto's reactivity) is not here: see test/explorer/SMOKE_CHECKLIST.md.
 using Test, Dates, CairoMakie, NCDatasets
@@ -16,14 +17,23 @@ using .AppFixtures
 
 # The handles the tests below read (every `h.<name>`). Pinned by name, so adding a handle to the figure does not break the suite; removing or renaming one does.
 # (It used to be `length(h) == 86`.)
-const HANDLE_NAMES = (:activity, :anom_level, :anom_level_box, :apply_range!, :ax_sst, :ax_ts, :box_xy, :clamping, :play_btn, :stop_btn, :cycle_toggle, :speed_hint, :speed_box, :speed_go_btn, :playing, :play_speed, :start_play!, :stop_play!, :apply_speed!, :centre, :centre_box, :centre_go_btn, :set_centre!, :apply_centre!, :class_menu, :classify, :controls, :cursor_text, :day_live, :day_slider, :density_two, :details_text, :extremes_on, :go_btn, :group_btns, :last_export, :loc_box, :map_loaded, :map_shown, :map_source, :map_sources, :map_status, :map_used, :mode_menu, :nday, :nday_menu, :notice!, :open_group, :ov, :pdf1, :pdf2, :poly_series_btn, :poly_series_busy, :poly_stat_text, :range_box, :raw_series, :refusal, :req_xy, :sel_variable, :select_at!, :select_epoch, :series_col, :series_desc, :series_insert_obs, :series_kind, :series_menu, :series_mode, :series_pts, :series_shown, :series_source, :series_tag, :series_title, :series_where, :sst_level, :sst_level_box, :sst_pts, :tools, :var_menu, :view_range, :zarr_cov)
+blur!(tb) = (tb.focused[] = true; tb.focused[] = false)          # click in the box, then elsewhere: the box loses the focus
+
+const HANDLE_NAMES = (:series_ylabel, :ts_height, :ylabel_text, :ylabel_size, :marks_toggle, :anom_color, :sst_color, :poly_color, :cursor_inset, :activity, :anom_level, :anom_level_box, :apply_range!, :ax_sst, :ax_ts, :box_xy, :clamping, :play_btn, :cycle_toggle, :speed_hint, :speed_box, :playing, :play_speed, :start_play!, :stop_play!, :apply_speed!, :centre, :centre_box, :set_centre!, :apply_centre!, :class_menu, :classify, :controls, :cursor_text, :day_live, :day_slider, :density_two, :details_text, :extremes_on, :group_btns, :last_export, :loc_box, :map_loaded, :map_shown, :map_source, :map_sources, :map_status, :map_used, :mode_menu, :nday, :nday_menu, :notice!, :open_group, :ov, :pdf1, :pdf2, :poly_series_btn, :poly_series_busy, :poly_stat_text, :range_box, :raw_series, :refusal, :req_xy, :sel_variable, :select_at!, :select_epoch, :series_col, :series_desc, :series_insert_obs, :series_kind, :series_menu, :series_mode, :series_pts, :series_shown, :series_source, :series_tag, :series_title, :series_where, :sst_level, :sst_level_box, :sst_pts, :tools, :var_menu, :view_range, :zarr_cov)
 
 # The geometry in these tests (clicks, polygon vertices, display longitudes such as 150 or 205) was written for the map centred on 20 degE
 # (-160...200). They build with centre = 20 unless a test says otherwise; the default centre (-160) and 180 have their own testsets at the end.
+# The Zarr anomaly map of a day: 9 + its time index, minus the monthly climatology of that day (month m holds m at the middle of the month; day d of n is at (d - 0.5) / n).
+fclim(d) = (p = (Dates.day(d) - 0.5) / Dates.daysinmonth(d); p >= 0.5 ? Dates.month(d) + (p - 0.5) : Dates.month(d) - 1 + (p + 0.5))
+zanom(d) = Float32(9 + findfirst(==(d), DAYS) - fclim(d))
+isz(d) = isapprox(zanom(d); atol = 1e-4)           # all(isz(d), field): the field is the Zarr anomaly of day d
+# The NetCDF anomaly map of a day: the fake file holds its file number (day index in DAYS), minus the same interpolated climatology.
+fanom(d) = Float32(findfirst(==(d), DAYS) - fclim(d))
+isf(d) = isapprox(fanom(d); atol = 1e-4)
 build(; centre = 20.0, kw...) = build_explorer(; app_kwargs(; kw...)..., jld2 = Climatology.JLD2, centre = centre)
 messages(h) = [e.message for e in h.activity[]]                  # newest first
 
-const GROUPS = ["Map", "Series", "Selection", "Analysis / overlays", "Export", "Details", "Activity"]
+const GROUPS = ["Data", "Time", "Locations", "Display", "Analysis", "Export", "Details", "Activity"]
 
 @testset "build_explorer: the figure and what it returns" begin
     app = build(); h = app.handles
@@ -38,12 +48,12 @@ const GROUPS = ["Map", "Series", "Selection", "Analysis / overlays", "Export", "
     app2 = build(); @test app2.fig !== app.fig && app2.handles.map_shown[].date == h.map_shown[].date
 end
 
-@testset "build_explorer: the seven control groups, Selection open at the start" begin
+@testset "build_explorer: the eight control groups, Locations open at the start" begin
     h = build().handles
-    @test length(h.group_btns) == 7
+    @test length(h.group_btns) == 8
     labels = [b.label[] for b in h.group_btns]
     @test [chop(l; head = 2, tail = 0) for l in labels] == GROUPS                                       # without the "▸ " or "▾ " mark
-    @test h.open_group[] == 3 && labels[3] == "▾ Selection" && count(startswith("▾"), labels) == 1 && count(startswith("▸"), labels) == 6
+    @test h.open_group[] == 3 && labels[3] == "▾ Locations" && count(startswith("▾"), labels) == 1 && count(startswith("▸"), labels) == 7
 end
 
 @testset "build_explorer: start state with a Zarr store (the last Zarr day, not the newest file day)" begin
@@ -52,7 +62,7 @@ end
     @test h.day_slider.value[] == 6 && h.day_live[] == 6 && h.day_slider.range[] == 1:9                    # 2020-02-02; the files go on to 02-05
     @test h.map_shown[] == (date = Date(2020, 2, 2), variable = "anom_recompute") && h.map_used[] === :zarr
     @test app.map_obs.title[] == "Monthly-climatology anomaly, 2020-02-02"
-    @test all(==(13.0f0), app.map_obs.z[]) && size(app.map_obs.z[]) == (1440, 720)                       # Zarr 15 minus the February climatology 2
+    @test all(isz(Date(2020, 2, 2)), app.map_obs.z[]) && size(app.map_obs.z[]) == (1440, 720)                       # Zarr 15 minus the climatology of 2 February (1.55)
     @test app.map_obs.colorrange[] == (-4.0, 4.0) && app.map_obs.units[] == "degC"
     @test h.map_loaded[] == (6, :zarr) && h.refusal[] === nothing && h.clamping[] == false
     @test h.map_status[] == ""                                                                             # the status line is for progress and transient messages only
@@ -122,7 +132,7 @@ n_refusals(h) = count(e -> e.severity === :refusal, h.activity[])
     day!(h, 9)                                                                                  # a jump of three days past the end
     @test h.day_slider.value[] == 6 && h.map_shown[].date == Date(2020, 2, 2) && h.map_status[] == clamp_msg("2020-02-05")
     @test h.activity[][1].message == clamp_msg("2020-02-05") && h.clamping[] == false
-    @test all(==(13.0f0), app.map_obs.z[]) && app.map_obs.title[] == "Monthly-climatology anomaly, 2020-02-02"
+    @test all(isz(Date(2020, 2, 2)), app.map_obs.z[]) && app.map_obs.title[] == "Monthly-climatology anomaly, 2020-02-02"
     h.var_menu.i_selected[] = 3; day!(h, 8)                                                      # the same for SST
     @test h.day_slider.value[] == 6 && h.map_shown[] == (date = Date(2020, 2, 2), variable = "sst") && all(==(15.0f0), app.map_obs.z[])
 end
@@ -165,7 +175,7 @@ end
     app = build(); h = app.handles
     h.var_menu.i_selected[] = 2                                                                 # "OISST anomaly (provided)"
     @test h.sel_variable[] == "anom" && h.refusal[] === :anom_not_in_zarr && h.day_slider.value[] == 6
-    @test h.map_status[] == ANOM_REFUSAL && h.map_shown[] == (date = Date(2020, 2, 2), variable = "anom_recompute") && all(==(13.0f0), app.map_obs.z[])
+    @test h.map_status[] == ANOM_REFUSAL && h.map_shown[] == (date = Date(2020, 2, 2), variable = "anom_recompute") && all(isz(Date(2020, 2, 2)), app.map_obs.z[])
     @test n_refusals(h) == 1 && h.activity[][1].message == ANOM_REFUSAL && h.activity[][1].severity === :refusal
     day!(h, 5)                                                                                  # another day: still refused, still one entry
     @test h.refusal[] === :anom_not_in_zarr && n_refusals(h) == 1 && h.map_shown[].date == Date(2020, 2, 2) && h.map_loaded[] == (6, :zarr)
@@ -174,7 +184,7 @@ end
     h.var_menu.i_selected[] = 3; @test h.sel_variable[] == "sst"                                 # the other two fields load (day 9 is clamped to 6)
     @test h.map_shown[] == (date = Date(2020, 2, 2), variable = "sst") && h.refusal[] === nothing && h.day_slider.value[] == 6
     h.var_menu.i_selected[] = 1; day!(h, 5)
-    @test h.map_shown[] == (date = Date(2020, 2, 1), variable = "anom_recompute") && all(==(12.0f0), app.map_obs.z[])
+    @test h.map_shown[] == (date = Date(2020, 2, 1), variable = "anom_recompute") && all(isz(Date(2020, 2, 1)), app.map_obs.z[])
     h.var_menu.i_selected[] = 2; day!(h, 4); @test n_refusals(h) == 2                              # a new refusal after the state was left is logged again
     # under NetCDF the provided anomaly is served
     h.map_source[] = :files
@@ -184,10 +194,10 @@ end
 @testset "map path: switching the map source (NetCDF files and back to Zarr)" begin
     app = build(); h = app.handles; day!(h, 5); reset_reads!()
     h.map_source[] = :files
-    @test h.map_used[] === :files && h.map_loaded[] == (5, :files) && all(==(5.0f0), app.map_obs.z[]) && file_reads() == 1 && zarr_reads() == 0
+    @test h.map_used[] === :files && h.map_loaded[] == (5, :files) && all(isf(Date(2020, 2, 1)), app.map_obs.z[]) && file_reads() == 1 && zarr_reads() == 0     # the anomaly: file 5 minus the climatology of 1 February
     @test h.map_shown[].date == Date(2020, 2, 1) && "Map source: NetCDF files" in messages(h)
     day!(h, 9)                                                                                  # past the Zarr end: the files serve it, no clamp
-    @test h.day_slider.value[] == 9 && h.map_shown[].date == Date(2020, 2, 5) && h.map_loaded[] == (9, :files) && all(==(9.0f0), app.map_obs.z[])
+    @test h.day_slider.value[] == 9 && h.map_shown[].date == Date(2020, 2, 5) && h.map_loaded[] == (9, :files) && all(isf(Date(2020, 2, 5)), app.map_obs.z[])
     @test h.cursor_text[] == "Cursor: 2020-02-05" && h.refusal[] === nothing && !any(m -> startswith(m, "Zarr store ends"), messages(h))
     h.map_source[] = :zarr                                                                      # back to Zarr while on day 9: the slider goes to the last Zarr day
     @test h.day_slider.value[] == 6 && h.map_used[] === :zarr && h.map_loaded[] == (6, :zarr) && h.map_shown[].date == Date(2020, 2, 2)
@@ -207,7 +217,7 @@ end
     h.anom_level[] = 1.0; z_anom = copy(h.ov[1].z[]); fail_zarr!(true)
     day!(h, 4)
     @test h.map_shown[].date == Date(2020, 1, 30) && h.map_loaded[] == (3, :zarr) && app.map_obs.title[] == "Monthly-climatology anomaly, 2020-01-30"
-    @test all(==(11.0f0), app.map_obs.z[]) && h.ov[1].z[] == z_anom                              # the map and the contour field are those of day 3
+    @test all(isz(Date(2020, 1, 30)), app.map_obs.z[]) && h.ov[1].z[] == z_anom                              # the map and the contour field are those of day 3
     @test h.map_status[] == "Could not read 2020-01-31 (anom_recompute) from the Zarr store: map boom"
     @test h.cursor_text[] == "Cursor: 2020-01-31  (map shows 2020-01-30)" && length(h.activity[]) == n0 + 1 && h.activity[][1].severity === :warning   # one warning entry
     day!(h, 4); @test length(h.activity[]) == n0 + 1                                              # the same failure again: deduplicated
@@ -223,15 +233,15 @@ end
     @test !h.ov[1].visible[] && !h.ov[2].visible[] && app.ax_map.xlabel[] == "longitude"
     h.anom_level[] = 1.0; h.sst_level[] = 12.0; day!(h, 3)
     @test h.ov[1].visible[] && h.ov[2].visible[] && h.ov[1].levels[] == Float32[1.0] && h.ov[2].levels[] == Float32[12.0]
-    @test all(==(11.0f0), h.ov[1].z[]) && all(==(12.0f0), h.ov[2].z[])                             # day 3: monthly anomaly 11, SST 12
+    @test all(isz(Date(2020, 1, 30)), h.ov[1].z[]) && all(==(12.0f0), h.ov[2].z[])                             # day 3 (2020-01-30): the monthly anomaly 12 - 1.45, SST 12
     @test occursin("contours: Monthly-climatology anomaly 1.0 °C (black)", app.ax_map.xlabel[]) && occursin("SST 12.0 °C (white)", app.ax_map.xlabel[])
     @test occursin("outside this day's range", app.ax_map.xlabel[])                                # a constant field, level 1.0 is not in it
     day!(h, 9)                                                                                  # clamp: the contours are those of the day the map shows
-    @test h.map_shown[].date == Date(2020, 2, 2) && all(==(13.0f0), h.ov[1].z[]) && all(==(15.0f0), h.ov[2].z[])
+    @test h.map_shown[].date == Date(2020, 2, 2) && all(isz(Date(2020, 2, 2)), h.ov[1].z[]) && all(==(15.0f0), h.ov[2].z[])
     h.var_menu.i_selected[] = 2; day!(h, 3)                                                      # refused: map, contours and their day stay
-    @test h.map_shown[].date == Date(2020, 2, 2) && all(==(13.0f0), h.ov[1].z[]) && all(==(15.0f0), h.ov[2].z[]) && h.map_loaded[] == (6, :zarr)
+    @test h.map_shown[].date == Date(2020, 2, 2) && all(isz(Date(2020, 2, 2)), h.ov[1].z[]) && all(==(15.0f0), h.ov[2].z[]) && h.map_loaded[] == (6, :zarr)
     h.anom_level[] = 2.0                                                                        # a level can still change
-    @test h.ov[1].levels[] == Float32[2.0] && all(==(13.0f0), h.ov[1].z[])
+    @test h.ov[1].levels[] == Float32[2.0] && all(isz(Date(2020, 2, 2)), h.ov[1].z[])
     h.var_menu.i_selected[] = 1; h.anom_level[] = nothing                                        # Off: hidden, its field released
     @test !h.ov[1].visible[] && all(isnan, h.ov[1].z[]) && h.ov[2].visible[] && !occursin("Monthly-climatology anomaly 2.0", app.ax_map.xlabel[])
     # the contour fields come from the map source too
@@ -244,7 +254,7 @@ end
     app = build(); h = app.handles
     # ▲ at the Zarr end clamps back to the day that is already on screen without reading it again; coming from another day reads it once
     reset_reads!(); day!(h, 7)
-    @test zarr_reads() == 0 && file_reads() == 0 && h.day_slider.value[] == 6 && h.map_loaded[] == (6, :zarr) && h.map_status[] == clamp_msg("2020-02-03") && all(==(13.0f0), app.map_obs.z[])
+    @test zarr_reads() == 0 && file_reads() == 0 && h.day_slider.value[] == 6 && h.map_loaded[] == (6, :zarr) && h.map_status[] == clamp_msg("2020-02-03") && all(isz(Date(2020, 2, 2)), app.map_obs.z[])
     @test h.cursor_text[] == "Cursor: 2020-02-02" && h.refusal[] === nothing && !h.clamping[]
     day!(h, 7); @test zarr_reads() == 0 && count(==(clamp_msg("2020-02-03")), messages(h)) == 1       # again: still no read, one Activity entry
     day!(h, 3); @test zarr_reads() == 1; day!(h, 9); @test zarr_reads() == 2 && h.map_shown[].date == Date(2020, 2, 2) && h.map_status[] == clamp_msg("2020-02-05")   # from another day: one read of the last day
@@ -295,7 +305,7 @@ acc_button(app) = only(filter(b -> b isa Makie.Button && b.label[] == "Accept", 
     @test count(==(:blue), h.series_col[]) == 4 && count(==(:red), h.series_col[]) == 2          # days at or above the threshold 0.1 are red
     @test h.series_tag[] == "native_205.125E_25.125N" && h.series_where[] == "Native 0.25° cell at centre (205.125°E, 25.125°N)"
     @test h.series_desc[] == "Daily-climatology anomaly, Native 0.25° cell at centre (205.125°E, 25.125°N)."
-    @test h.ax_ts.ylabel[] == "Daily-climatology anomaly\n(degC, vs 1992–2011 mean)" && h.req_xy[] == Point2f(-154.875, 25.125) && isempty(h.box_xy[])
+    @test h.series_ylabel[] == "Daily-climatology anomaly\n(degC, vs 1992–2011 mean)" && h.req_xy[] == Point2f(-154.875, 25.125) && isempty(h.box_xy[])
     @test h.loc_box.displayed_string[] == "-154.875, 25.125" && h.density_two[] == false
     @test occursin("6 valid days; red 33.3 %", h.pdf1.note[]) && startswith(h.pdf1.note[], "Daily-climatology anomaly\ndaily values")
     @test h.series_shown[] === :anom && h.map_status[] == ""
@@ -319,7 +329,7 @@ end
     # land: no series; the marker moves to the cell, the title says why, the insert is hidden, the status line has the reason
     h.select_at!(100.3, -20.0)
     @test h.series_kind[] === :none && isempty(h.series_pts[]) && isempty(h.series_col[]) && h.series_tag[] == "" && h.series_insert_obs[] == ""
-    @test h.series_title[] == "No native data at this cell (land or ice-masked)" && h.series_shown[] === :sst && h.ax_ts.ylabel[] == "Sea-surface temperature\n(degC)"
+    @test h.series_title[] == "No native data at this cell (land or ice-masked)" && h.series_shown[] === :sst && h.series_ylabel[] == "Sea-surface temperature\n(degC)"
     @test h.req_xy[] == Point2f(100.375, -19.875) && startswith(h.map_status[], "Requested (100.3°E, -20.0°N); native OISST 0.25° cell centre (100.375°E, -19.875°N) has no valid SST")
     @test h.activity[][1].severity === :warning && h.activity[][1].message == h.map_status[] && newest(h, 2)[2] == "Point selected: 100.3°E, 20°S"
     # an ocean cell again: the series and its text come back, and the old message goes
@@ -354,13 +364,13 @@ end
     # Sea-surface temperature alone: the classes still follow the anomaly threshold
     h.mode_menu.i_selected[] = 2
     @test h.series_mode[] === :sst && h.series_shown[] === :sst && isapprox(ys(h), Float64.(Float32[10.1, 10.2, 10.3, 10.4, 10.5, 10.6]); atol = 1e-5)
-    @test h.series_title[] == "Sea-surface temperature (Zarr)" && h.ax_ts.ylabel[] == "Sea-surface temperature\n(degC)" && h.series_desc[] == "Sea-surface temperature, Native 0.25° cell at centre (205.125°E, 25.125°N)."
+    @test h.series_title[] == "Sea-surface temperature (Zarr)" && h.series_ylabel[] == "Sea-surface temperature\n(degC)" && h.series_desc[] == "Sea-surface temperature, Native 0.25° cell at centre (205.125°E, 25.125°N)."
     @test count(==(:red), h.series_col[]) == 2 && startswith(h.pdf1.note[], "Sea-surface temperature\ndaily values") && h.density_two[] == false
     @test h.ax_sst.yticklabelsvisible[] == false
     # both: the SST on the right-hand axis and a second density panel, each series in its own band of the panel
     h.mode_menu.i_selected[] = 3
     @test h.series_shown[] === :both && length(h.series_pts[]) == 6 && length(h.sst_pts[]) == 6 && h.density_two[] == true && h.ax_sst.yticklabelsvisible[] == true
-    @test h.series_title[] == "Daily-climatology anomaly and sea-surface temperature (Zarr)" && h.ax_ts.ylabel[] == "Daily-climatology anomaly\n(degC, vs 1992–2011 mean)"
+    @test h.series_title[] == "Daily-climatology anomaly and sea-surface temperature (Zarr)" && h.series_ylabel[] == "Daily-climatology anomaly\n(degC, vs 1992–2011 mean)"
     @test h.pdf2.note[] == "Sea-surface temperature\n(right axis)\n6 valid days" && startswith(h.pdf1.note[], "Daily-climatology anomaly\ndaily values")
     function band(pts, b0, b1)                                                                   # the limits that put the values in the band [b0, b1] of the axis
         lo, hi = extrema(Float64[p[2] for p in pts]); S = (hi - lo) / (b1 - b0)
@@ -433,7 +443,7 @@ end
         n = length(h.activity[]); h.loc_box.stored_string[] = txt
         @test startswith(h.map_status[], msg) && n_new(h, n) == 1 && h.activity[][1].severity === :warning && h.series_tag[] == "native_210.125E_30.125N"   # nothing is selected
     end
-    h.loc_box.displayed_string[] = "20, 10"; h.go_btn.clicks[] += 1                              # Go reads what is displayed
+    h.loc_box.displayed_string[] = "20, 10"; blur!(h.loc_box)                                   # leaving the box applies what is displayed
     @test h.series_tag[] == "native_20.125E_10.125N" && newest(h, 1) == ["Point selected: 20°E, 10°N"]
     # Select point: a click only proposes (the ring); the box shows the proposal; Accept selects it
     e0 = h.select_epoch[]; h.tools.pending_xy[] = [Point2f(40.0, 15.0)]
@@ -450,11 +460,43 @@ end
     app = build(); h = app.handles; n0 = length(h.activity[])
     h.anom_level_box.stored_string[] = " 1.5 "; @test h.anom_level[] == 1.5 && n_new(h, n0) == 0
     h.anom_level_box.stored_string[] = "abc"
-    @test h.anom_level[] == 1.5 && startswith(h.map_status[], "Contour level must be a number in °C, or empty / off (got \"abc\").") && n_new(h, n0) == 1   # the old level stays
+    @test h.anom_level[] == 1.5 && startswith(h.map_status[], "Contour level must be a number in °C, or empty / off (got \"abc\"); the level stays 1.5.") && n_new(h, n0) == 1   # the old level stays, and the box goes back to it
+    @test h.anom_level_box.displayed_string[] == "1.5" && h.anom_level_box.stored_string[] == "1.5"
     h.anom_level_box.stored_string[] = "off"; @test h.anom_level[] === nothing
     h.sst_level_box.stored_string[] = "13"; @test h.sst_level[] == 13.0 && h.ov[2].visible[] && all(==(15.0f0), h.ov[2].z[])
     h.sst_level_box.stored_string[] = "NaN"; @test h.sst_level[] == 13.0 && n_new(h, n0) == 2    # not finite: refused like text
     h.sst_level_box.stored_string[] = ""; @test h.sst_level[] === nothing && !h.ov[2].visible[]
+end
+
+@testset "text boxes: Enter or leaving the box commits, Escape cancels, a bad text goes back to the last valid one" begin
+    app = build(); h = app.handles; fig = app.fig
+    boxes = (centre = (h.centre_box, "100", "100"), speed = (h.speed_box, "10, 2", "10, 2"), dates = (h.range_box, "2020-02-01, 2020-02-05", nothing),
+             loc = (h.loc_box, "20, 10", "20, 10"), anom = (h.anom_level_box, "0.5", "0.5"), sst = (h.sst_level_box, "20", "20"))
+    stored(tb) = something(tb.stored_string[], "")
+    for (name, (tb, txt, _)) in pairs(boxes)
+        n0 = length(h.activity[])
+        # leaving the box with a new text commits it (once)
+        tb.focused[] = true; tb.displayed_string[] = txt; @test stored(tb) != txt
+        tb.focused[] = false
+        @test stored(tb) != "" || name === :dates
+        @test length(h.activity[]) >= n0                                                                      # (what each box logs is tested with the box)
+        # leaving without a change does nothing
+        n1 = length(h.activity[]); tb.focused[] = true; tb.focused[] = false; @test length(h.activity[]) == n1
+        # Escape puts the stored text back: nothing is applied
+        before = stored(tb); n2 = length(h.activity[])
+        tb.focused[] = true; tb.displayed_string[] = "7, 7, 7, x"
+        Makie.events(fig).keyboardbutton[] = Makie.KeyEvent(Makie.Keyboard.escape, Makie.Keyboard.press)
+        tb.focused[] = false
+        @test tb.displayed_string[] == before && stored(tb) == before && length(h.activity[]) == n2
+        # a bad text: warning, and the box shows the last valid value again
+        tb.focused[] = true; tb.displayed_string[] = "abc xyz"; tb.focused[] = false
+        @test tb.displayed_string[] == before && stored(tb) == before && h.activity[][1].severity === :warning
+    end
+    @test h.centre[] == 100.0 && h.play_speed[] == (fps = 10.0, step = 2) && h.view_range[] !== nothing && h.anom_level[] == 0.5 && h.sst_level[] == 20.0
+    # Enter (the stored string changes) commits at once, and leaving the box afterwards applies nothing a second time
+    n3 = length(h.activity[]); h.centre_box.focused[] = true
+    h.centre_box.displayed_string[] = "20"; h.centre_box.stored_string[] = "20"; h.centre_box.focused[] = false
+    @test h.centre[] == 20.0 && length(h.activity[]) == n3 + 1
 end
 
 # ---- Exports, the snapshot, Details after them -------------------------------------------------------------------------------------------------
@@ -474,7 +516,7 @@ wait_for(f; t = 60.0) = timedwait(f, t; pollint = 0.05) === :ok
     meta = JLD2.load(f, "meta"); map_ = JLD2.load(f, "map"); ser = JLD2.load(f, "series")
     @test meta["schema_version"] == 1 && sort(meta["contents"]) == ["cursor", "display", "map", "selection", "series"]   # the sections besides `meta` itself
     @test meta["map_source"] == "zarr" && map_["source"] == "zarr" && meta["series_source"] == "native" && meta["series_kind"] == "native" && meta["native_store_open"] == true
-    @test meta["map_quantity"] == "Monthly-climatology anomaly" && map_["variable"] == "anom_recompute" && map_["date"] == Date(2020, 2, 2) && size(map_["field"]) == (1440, 720) && all(==(13.0f0), map_["field"])
+    @test meta["map_quantity"] == "Monthly-climatology anomaly" && map_["variable"] == "anom_recompute" && map_["date"] == Date(2020, 2, 2) && size(map_["field"]) == (1440, 720) && all(isz(Date(2020, 2, 2)), map_["field"])
     @test meta["series_anomaly_quantity"] == "Daily-climatology anomaly" && occursin("Map: Monthly-climatology anomaly", meta["provenance"]) && occursin("from Zarr store", meta["provenance"])
     @test length(ser["tx"]) == 6 && ser["dates"] == DAYS[1:6] && ser["kind"] == "native" && length(ser["an"]) == 6 && ser["tag"] == "native_205.125E_25.125N"   # dates only when they reproduce tx
     @test JLD2.load(f, "cursor")["day_commit"] == Date(2020, 2, 2) && JLD2.load(f, "display")["series_shown"] == "anom" && JLD2.load(f, "selection")["requested"] == [205.0, 25.0]
@@ -557,7 +599,7 @@ end
     # while it plays: refused by the button (the day slider is in use)
     h.speed_box.displayed_string[] = "2, 1"; h.speed_box.stored_string[] = "2, 1"; day!(h, 1); sleep(0.4); h.play_btn.clicks[] += 1
     @test wait_for(() -> h.playing[]); n1 = length(h.activity[]); app.export_png.buttons.video.clicks[] += 1
-    @test h.activity[][1].severity === :refusal && occursin("stop the animation first", h.activity[][1].message); h.stop_btn.clicks[] += 1
+    @test h.activity[][1].severity === :refusal && occursin("stop the animation first", h.activity[][1].message); h.play_btn.clicks[] += 1   # Pause
     # the button: Activity gets the file name, Details the last export; and Play is refused while the export runs
     h.speed_box.displayed_string[] = "30, 4"; h.speed_box.stored_string[] = "30, 4"; day!(h, 2); sleep(0.4)
     app.export_png.buttons.video.clicks[] += 1
@@ -620,10 +662,10 @@ close_poly!(h, verts = SQ) = (h.tools.poly_closed[] = false; h.tools.poly_verts[
     @test !h.tools.poly_closed[] && h.tools.poly_note[] == "need 3+ vertices to close" && n_new(h, n0) == 0
     click_map!(app, 160, 30); click_map!(app, 150, 30); @test length(h.tools.poly_verts[]) == 4 && h.poly_stat_text[] == "Polygon mean: press Close to compute it."
     @test n_new(h, n0) == 0                                                              # vertices and a refused Close log nothing
-    # Close: one Activity entry, and the polygon mean of the plotted field (Zarr anomaly 13 everywhere)
+    # Close: one Activity entry, and the polygon mean of the plotted field (Zarr anomaly 13.448 everywhere)
     polybtn(app, "Close").clicks[] += 1
     @test h.tools.poly_closed[] && newest(h, 1) == ["Polygon closed: 4 vertices"] && n_new(h, n0) == 1 && details_line(h, "Polygon") == "Polygon: closed, 4 vertices"
-    @test startswith(h.poly_stat_text[], "Polygon mean: +13.0 degC\n2020-02-02, Monthly-climatology anomaly\n") && endswith(h.poly_stat_text[], " cells valid, cos(lat) weights")
+    @test startswith(h.poly_stat_text[], "Polygon mean: +13.448 degC\n2020-02-02, Monthly-climatology anomaly\n") && endswith(h.poly_stat_text[], " cells valid, cos(lat) weights")
     polybtn(app, "Close").clicks[] += 1; @test n_new(h, n0) == 1                          # closing again changes nothing and says nothing
     click_map!(app, 170, 40); @test length(h.tools.poly_verts[]) == 4 && h.tools.poly_note[] == "closed: Undo reopens it" && n_new(h, n0) == 1   # a closed polygon takes no more vertices
     # the mean follows the map: another field and another day
@@ -737,28 +779,61 @@ end
 @testset "accordion: one group open at a time, closed groups at size 0" begin
     app = build(); h = app.handles; gb = h.group_btns; rows() = Float64[r.x for r in h.controls.rowsizes]
     opened() = findall(b -> startswith(b.label[], "▾"), gb)
-    @test opened() == [3] && h.open_group[] == 3 && rows()[3] > 100 && all(==(16.0), rows()[[1, 2, 4, 5, 6, 7]])
+    @test opened() == [3] && h.open_group[] == 3 && rows()[3] > 100 && all(==(16.0), rows()[[1, 2, 4, 5, 6, 7, 8]])
     sel = [h.poly_series_btn, polybtn(app, "Draw polygon")]
     full = Dict(b => (b.width[], b.height[]) for b in sel)
     @test all(b -> full[b][1] > 0 && full[b][2] > 0, sel)
-    @test h.var_menu.width[] == 0 && h.var_menu.height[] == 0                               # Map group is closed at the start: its menu takes no mouse events
+    @test h.var_menu.width[] == 0 && h.var_menu.height[] == 0                               # the Data group is closed at the start: its menu takes no mouse events
     bodyh = Float64[]
-    for i in 1:7
+    for i in 1:8
         gb[i].clicks[] += 1
         @test h.open_group[] == i && opened() == [i] && count(>(16.0), rows()) == 1 && rows()[i] > 16.0
         push!(bodyh, rows()[i] - 16.0 - 2.0)
         i == 3 || @test all(b -> (b.width[], b.height[]) == (0, 0), sel)                      # the blocks of a closed group take no mouse events
         i == 3 && @test all(b -> (b.width[], b.height[]) == full[b], sel)
-        i == 1 && @test h.var_menu.height[] > 0 && h.var_menu.width[] > 0 && h.series_menu.height[] == 0 && h.series_menu.width[] == 0
-        i == 2 && @test h.series_menu.height[] > 0 && h.var_menu.height[] == 0
+        i == 1 && @test h.var_menu.height[] > 0 && h.var_menu.width[] > 0 && h.cmap_menu.height[] == 0 && h.cmap_menu.width[] == 0
+        i == 2 && @test h.range_box.height[] > 0 && h.var_menu.height[] == 0
     end
-    @test bodyh[6] == bodyh[7] && bodyh[6] == 207.0                                           # Details and Activity: 18 lines of text, the button strip and the gaps
-    @test sum(rows()) == 7 * 16 + 2 + bodyh[7]                                                # one body and seven headers
-    gb[7].clicks[] += 1; @test h.open_group[] === nothing && isempty(opened()) && all(==(16.0), rows())      # the open group's own button closes it
+    @test bodyh[7] == bodyh[8] && bodyh[7] == 207.0                                           # Details and Activity: 18 lines of text, the button strip and the gaps
+    @test sum(rows()) == 8 * 16 + 2 + bodyh[8]                                                # one body and eight headers
+    gb[8].clicks[] += 1; @test h.open_group[] === nothing && isempty(opened()) && all(==(16.0), rows())      # the open group's own button closes it
     @test all(b -> (b.width[], b.height[]) == (0, 0), sel) && h.var_menu.width[] == 0
     gb[3].clicks[] += 1; @test h.open_group[] == 3 && all(b -> (b.width[], b.height[]) == full[b], sel)         # sizes come back unchanged
-    h.open_group[] = 5; @test opened() == [5] && h.open_group[] == 5                                          # the Observable does the same as the buttons
+    h.open_group[] = 6; @test opened() == [6] && h.open_group[] == 6                                          # the Observable does the same as the buttons
     @test Makie.colorbuffer(app.fig) isa AbstractMatrix                                                       # and the figure still renders
+end
+
+@testset "menus: every control is in its group, in the order Data, Time, Locations, Display, Analysis" begin
+    app = build(); h = app.handles
+    where_ = Dict(
+        1 => (:var_menu, :map_menu, :mode_menu, :series_menu),
+        2 => (:range_box, :nday_menu, :play_btn, :cycle_toggle, :speed_box),
+        3 => (:loc_box, :poly_series_btn),
+        4 => (:cmap_menu, :centre_box, :marks_toggle),
+        5 => (:extremes_on, :class_menu, :anom_level_box, :sst_level_box))
+    names = union(values(where_)...)
+    @test length(names) == 18                                                                 # 4 + 5 + 2 + 3 + 4: none lost, none twice
+    for i in 1:5
+        h.open_group[] = i; sleep(0.1)
+        for n in names
+            b = getproperty(h, n); mine = n in where_[i]
+            @test (b.height[] > 0 && b.width[] > 0) == mine
+        end
+    end
+    h.open_group[] = 3
+    # the row labels name the quantity, not the file format: Map, Time series, Central longitude; the sub-headings of the Time group
+    txt = Set(String[l.text[] for l in app.fig.content if l isa Label && l.text[] isa String])
+    @test all(in(txt), ("Field:", "Map:", "Shows:", "Time series:", "Dates:", "Running mean:", "Play:", "Cycle:", "Speed:", "Series range", "Animation",
+                        "Colormap:", "Central longitude:", "Marks:", "Classify:", "Mon. anom. (°C):", "SST contour (°C):"))
+    @test !any(in(txt), ("Centre:", "Source:", "Series", "Selection:", "Location:"))
+    # one left edge for every widget of a group: the labels end at the same x and the widgets start at the same x
+    h.open_group[] = 1; sleep(0.1)
+    xs = [getproperty(h, n).layoutobservables.computedbbox[].origin[1] for n in where_[1]]
+    @test maximum(xs) - minimum(xs) < 1.0
+    h.open_group[] = 4; sleep(0.1)
+    xs = [getproperty(h, n).layoutobservables.computedbbox[].origin[1] for n in (:cmap_menu, :centre_box)]
+    @test maximum(xs) - minimum(xs) < 1.0
+    h.open_group[] = 3
 end
 
 inset_rects(h) = [p[1][] for p in h.ax_ts.scene.plots if p isa Makie.Poly && Makie.transformation(p).translation[][3] == 100]   # cursor box, insert box
@@ -866,7 +941,7 @@ lon_grid() = collect(range(0.125, 359.875; length = 1440))
     fl = app.ax_map.finallimits[]; @test fl.origin[1] ≈ 0 && fl.origin[1] + fl.widths[1] ≈ 360
     @test h.req_xy[][1] ≈ 205.375
     # the same centre again does nothing
-    na = length(h.activity[]); typed(h, "180"); h.set_centre!(180.0); h.centre_go_btn.clicks[] += 1; @test length(h.activity[]) == na
+    na = length(h.activity[]); typed(h, "180"); h.set_centre!(180.0); blur!(h.centre_box); @test length(h.activity[]) == na
     # a place that is in a different position in the two frames: the marker moves by 360 degrees, the Location box does not change
     h.set_centre!(20.0); h.select_at!(100.3, 40.2); @test h.req_xy[] == Point2f(100.375, 40.125) && h.loc_box.displayed_string[] == "100.375, 40.125"
     h.set_centre!(-160.0); @test h.req_xy[] == Point2f(-259.625, 40.125) && h.loc_box.displayed_string[] == "100.375, 40.125"
@@ -874,7 +949,7 @@ lon_grid() = collect(range(0.125, 359.875; length = 1440))
     h.set_centre!(0.0); @test h.centre_box.displayed_string[] == "0" && h.centre_box.stored_string[] == "0" && h.centre[] == 0.0 && h.req_xy[] == Point2f(100.375, 40.125)
 end
 
-@testset "the Centre box: type a value, Enter or Go; the same rules as the date range and the location" begin
+@testset "the Centre box: type a value, Enter or leave the box; the same rules as the date range and the location" begin
     E = ExplorerCore
     reset_reads!(); app = build(); h = app.handles                                       # built on 20
     typed(txt) = (h.centre_box.displayed_string[] = txt; h.centre_box.stored_string[] = txt)
@@ -889,12 +964,12 @@ end
     # another way to say the same map: wrapped, and the figure follows the wrapped value
     typed("380"); @test shown() == (20.0, "20", "20")                                   # 380 is 20: no change
     typed("200"); @test shown() == (-160.0, "-160", "-160")
-    # Go applies what is displayed, without Enter: type (displayed only), then click Go
+    # leaving the box applies what is displayed, without Enter: type (displayed only), then click elsewhere
     h.centre_box.displayed_string[] = "180"; @test h.centre[] == -160.0                     # typing alone changes nothing
-    h.centre_go_btn.clicks[] += 1; @test shown() == (180.0, "180", "180")
+    blur!(h.centre_box); @test shown() == (180.0, "180", "180")
     # empty means the default
     typed(""); @test shown() == (-160.0, "-160", "-160")
-    h.centre_box.displayed_string[] = "0"; h.centre_go_btn.clicks[] += 1; h.centre_box.displayed_string[] = ""; h.centre_go_btn.clicks[] += 1; @test h.centre[] == -160.0
+    h.centre_box.displayed_string[] = "0"; blur!(h.centre_box); h.centre_box.displayed_string[] = ""; blur!(h.centre_box); @test h.centre[] == -160.0
     # a bad text changes nothing, says why in the status line and the Activity, and the box goes back to the value in use
     na = length(h.activity[])
     for bad in ("abc", "20 40", "20N", "1e3")
@@ -905,17 +980,17 @@ end
     end
     @test length(h.activity[]) == na + 4                                                  # one warning each, nothing else
     # the same centre again: nothing logged (the date range and the location do not log a repeat either)
-    nb = length(h.activity[]); typed("-160"); h.centre_go_btn.clicks[] += 1; @test length(h.activity[]) == nb
+    nb = length(h.activity[]); typed("-160"); blur!(h.centre_box); @test length(h.activity[]) == nb
     # applying changes what set_centre! changes: the heatmap follows the typed value
     typed("100")
     perm, lon = E.display_order(lon_grid(); centre = 100.0); @test heat(h)[1] ≈ lon && heat(h)[2] == app.map_obs.z[][perm, :]
     @test app.ax_map.finallimits[].origin[1] ≈ -80 && app.ax_map.finallimits[].widths[1] ≈ 360
     # the box lies in the Map group (hidden with it) and inside the figure
-    @test h.centre_box.blockscene.visible[] == false && h.centre_go_btn.blockscene.visible[] == false         # the Selection group is open at the start
-    h.open_group[] = 1; sleep(0.3)
-    @test h.centre_box.blockscene.visible[] && h.centre_go_btn.blockscene.visible[]
-    bb = h.centre_box.layoutobservables.computedbbox[]; gb = h.centre_go_btn.layoutobservables.computedbbox[]
-    @test bb.widths[1] > 50 && gb.widths[1] > 15 && bb.origin[1] + bb.widths[1] <= gb.origin[1] + 1 && gb.origin[1] + gb.widths[1] <= size(app.fig.scene)[1]
+    @test h.centre_box.blockscene.visible[] == false         # the Locations group is open at the start
+    h.open_group[] = 4; sleep(0.3)
+    @test h.centre_box.blockscene.visible[]
+    bb = h.centre_box.layoutobservables.computedbbox[]
+    @test bb.widths[1] > 50 && bb.origin[1] + bb.widths[1] <= size(app.fig.scene)[1]
     h.open_group[] = 3
 end
 
@@ -966,7 +1041,7 @@ end
     reset_reads!(); app = build(); h = app.handles                       # 9 file days; the fake Zarr store ends on day 6
     ndays = length(h.day_slider.range[])
     speed(txt) = (h.speed_box.displayed_string[] = txt; h.speed_box.stored_string[] = txt)
-    @test ndays == 9 && h.playing[] == false && h.play_btn.label[] == "▶ Play" && h.stop_btn.label[] == "■"
+    @test ndays == 9 && h.playing[] == false && h.play_btn.label[] == "▶ Play" && !hasproperty(h, :stop_btn) && !hasproperty(h, :speed_go_btn) && !hasproperty(h, :centre_go_btn) && !hasproperty(h, :go_btn)
     @test h.speed_box.displayed_string[] == "5, 1" && h.speed_box.stored_string[] == "5, 1" && h.play_speed[] == (fps = 5.0, step = 1)
     @test h.speed_box.placeholder[] == "fps, days/frame"
     @test h.cycle_toggle.active[] == true                                                                            # Cycle is on by default
@@ -975,7 +1050,7 @@ end
     speed("30, 1"); @test h.play_speed[] == (fps = 30.0, step = 1) && h.speed_box.displayed_string[] == "30, 1"
     speed("10"); @test h.play_speed[] == (fps = 10.0, step = 1) && h.speed_box.displayed_string[] == "10, 1"          # the box shows the pair in use
     h.speed_box.displayed_string[] = "20, 2"; @test h.play_speed[] == (fps = 10.0, step = 1)                          # typing alone changes nothing
-    h.speed_go_btn.clicks[] += 1; @test h.play_speed[] == (fps = 20.0, step = 2) && h.speed_box.stored_string[] == "20, 2"
+    blur!(h.speed_box); @test h.play_speed[] == (fps = 20.0, step = 2) && h.speed_box.stored_string[] == "20, 2"
     na = length(h.activity[])
     for bad in ("abc", "0", "99", "5, 0")
         speed(bad)
@@ -1018,22 +1093,25 @@ end
     # Stop in the middle, then Resume where it stopped; the speed applies while it plays
     speed("4, 1"); day!(h, 1); sleep(0.5)
     h.play_btn.clicks[] += 1
-    @test wait_for(() -> h.day_slider.value[] >= 3) && h.playing[] && h.play_btn.label[] == "Playing…"
-    h.stop_btn.clicks[] += 1
+    @test wait_for(() -> h.day_slider.value[] >= 3) && h.playing[] && h.play_btn.label[] == "Pause"
+    h.play_btn.clicks[] += 1                                                                                         # the same button pauses
     @test !h.playing[] && h.play_btn.label[] == "▶ Resume"
     stopped_at = h.day_slider.value[]; sleep(0.6); @test h.day_slider.value[] == stopped_at && 3 <= stopped_at < 9      # it stays where it stopped
-    @test h.activity[][1].message == "Animation stopped at $(DAYS[stopped_at])" && h.activity[][1].severity === :info
-    n1 = length(h.activity[]); h.stop_btn.clicks[] += 1; @test length(h.activity[]) == n1                                 # Stop when not playing: nothing
+    @test h.activity[][1].message == "Animation paused at $(DAYS[stopped_at])" && h.activity[][1].severity === :info
+    n1 = length(h.activity[]); h.stop_play!(); @test length(h.activity[]) == n1                                           # Pause when not playing: nothing
     speed("30, 1"); h.play_btn.clicks[] += 1                                                                          # resume, faster
     @test wait_for(() -> !h.playing[]) && h.day_slider.value[] == 9 && h.activity[][1].message == "Animation finished at $(DAYS[9])"
     @test h.play_btn.label[] == "▶ Play"
-    # a second Play while playing does nothing: one task only
+    # one button: Play, Pause, Resume, Pause; start_play! while playing does nothing (one task only)
     speed("2, 1"); day!(h, 1); sleep(0.5); h.play_btn.clicks[] += 1
-    @test wait_for(() -> h.playing[]); n2 = length(h.activity[]); h.play_btn.clicks[] += 1; h.play_btn.clicks[] += 1
-    @test length(h.activity[]) == n2 && h.playing[]; h.stop_btn.clicks[] += 1; @test !h.playing[]
+    @test wait_for(() -> h.playing[]); n2 = length(h.activity[]); h.start_play!(); h.start_play!()
+    @test length(h.activity[]) == n2 && h.playing[] && h.play_btn.label[] == "Pause"
+    h.play_btn.clicks[] += 1; @test !h.playing[] && h.play_btn.label[] == "▶ Resume" && startswith(h.activity[][1].message, "Animation paused at")
+    h.play_btn.clicks[] += 1; @test h.playing[] && h.play_btn.label[] == "Pause" && startswith(h.activity[][1].message, "Animation resumed at")
+    h.play_btn.clicks[] += 1; @test !h.playing[]
     # the controls lie in the Map group, inside the figure
-    h.open_group[] = 1; sleep(0.3)
-    for b in (h.play_btn, h.stop_btn, h.speed_box, h.speed_go_btn)
+    h.open_group[] = 2; sleep(0.3)
+    for b in (h.play_btn, h.speed_box)
         @test b.blockscene.visible[]
         bb = b.layoutobservables.computedbbox[]; @test bb.widths[1] > 15 && bb.origin[1] >= 0 && bb.origin[1] + bb.widths[1] <= size(app.fig.scene)[1] && bb.origin[2] >= 0
     end
@@ -1053,13 +1131,13 @@ end
     seen = Date[]; w = on(h.map_shown) do sh; push!(seen, sh.date); end
     h.play_btn.clicks[] += 1
     @test wait_for(() -> length(seen) >= 6) && h.playing[]
-    h.stop_btn.clicks[] += 1; off(w); @test !h.playing[]
+    h.play_btn.clicks[] += 1; off(w); @test !h.playing[]
     @test seen[1:4] == [DAYS[8], DAYS[9], DAYS[1], DAYS[2]]                                                           # 8, 9, then around to 1, 2
     @test any(m -> startswith(m, "Animation cycles back to $(DAYS[1])"), messages(h))
     @test !any(m -> startswith(m, "Animation finished"), messages(h))
     # Play from the last frame with Cycle on starts at once, from the first day
     day!(h, 9); sleep(0.4); seen = Date[]; w = on(h.map_shown) do sh; push!(seen, sh.date); end
-    h.play_btn.clicks[] += 1; @test wait_for(() -> length(seen) >= 3); h.stop_btn.clicks[] += 1; off(w)
+    h.play_btn.clicks[] += 1; @test wait_for(() -> length(seen) >= 3); h.play_btn.clicks[] += 1; off(w)
     @test seen[1] == DAYS[1] || seen[1] == DAYS[2]
     # Cycle off: it stops at the last day
     h.cycle_toggle.active[] = false; day!(h, 7); sleep(0.4); h.play_btn.clicks[] += 1
@@ -1068,9 +1146,9 @@ end
     h.cycle_toggle.active[] = true; h.map_menu.i_selected[] = 1; sleep(0.5); day!(h, 5); sleep(0.4)
     seen = Date[]; w = on(h.map_shown) do sh; push!(seen, sh.date); end
     h.play_btn.clicks[] += 1; @test wait_for(() -> length(seen) >= 4) && h.playing[]
-    h.stop_btn.clicks[] += 1; off(w)
+    h.play_btn.clicks[] += 1; off(w)
     @test seen[1:3] == [DAYS[6], DAYS[1], DAYS[2]]
-    h.open_group[] = 1; sleep(0.3); @test h.cycle_toggle.blockscene.visible[]; h.open_group[] = 3
+    h.open_group[] = 2; sleep(0.3); @test h.cycle_toggle.blockscene.visible[]; h.open_group[] = 3
 end
 
 @testset "exports: the polygon as GeoJSON" begin
@@ -1089,3 +1167,70 @@ end
     n0 = length(h.activity[]); ex.buttons.polygon.clicks[] += 1
     @test wait_for(() -> length(h.activity[]) > n0) && (m = h.activity[][1].message; startswith(m, "saved oisst_polygon") && endswith(m, ".geojson")) && h.last_export[] == r.file
 end
+
+@testset "glitch fixes: Marks toggle, colours that follow the colormap, year ticks, a steady cursor box, the MP4 button hidden" begin
+    app = build(); h = app.handles
+    # Marks: the point marker, the 10° box and the polygon follow the toggle; a drawing mode shows the polygon anyway
+    marks() = filter(p -> p isa Makie.Lines || p isa Makie.Scatter, app.ax_map.scene.plots)     # 7: the box outline, the point marker (2), the polygon (halo line, dashed line, vertices) and the proposed-point ring
+    close_poly!(h)
+    @test h.marks_toggle.active[] && length(marks()) == 7 && all(p -> p.visible[], marks())
+    h.marks_toggle.active[] = false
+    @test !any(p -> p.visible[], marks()) && h.req_xy[] isa Point2f && details_line(h, "Polygon") == "Polygon: closed, 4 vertices"   # all hidden; the selection and the polygon are kept
+    polybtn(app, "Draw polygon").clicks[] += 1
+    @test count(p -> p.visible[], marks()) == 4                                                    # drawing: the polygon (halo, dashed line, vertices) and the proposed-point ring show anyway
+    polybtn(app, "Click map…").clicks[] += 1; @test !any(p -> p.visible[], marks()); h.marks_toggle.active[] = true
+    @test all(p -> p.visible[], marks())
+    # colours: from the colormap, the SST contour differs from the anomaly one, and they follow a new colormap
+    lum(name) = ExplorerCore.MARK_CANDIDATES[findfirst(x -> x[1] == name, ExplorerCore.MARK_CANDIDATES)][2]
+    c0 = (h.anom_color[], h.sst_color[], h.poly_color[]); @test all(c -> c in first.(ExplorerCore.MARK_CANDIDATES), c0) && h.anom_color[] != h.sst_color[]
+    h.cmap_menu.i_selected[] = 2            # viridis (dark to light)
+    c1 = (h.anom_color[], h.sst_color[], h.poly_color[]); @test all(c -> c in first.(ExplorerCore.MARK_CANDIDATES), c1) && h.anom_color[] != h.sst_color[]
+    cm = Makie.to_colormap(h.cmap[]); lums = [ExplorerCore.relative_luminance(c.r, c.g, c.b) for c in cm]
+    @test h.poly_color[] == ExplorerCore.pick_mark_color(lums)                                              # the polygon is judged on the whole colormap
+    @test h.ov[1].color[] == h.anom_color[] && h.ov[2].color[] == h.sst_color[]                             # the overlays carry the same colours
+    h.anom_level[] = 1.0; h.sst_level[] = 12.0
+    @test occursin("($(h.anom_color[]))", app.ax_map.xlabel[]) && occursin("($(h.sst_color[]))", app.ax_map.xlabel[])             # the x label names the colours in use
+    # the time series x axis: ticks at most 5 years apart over the record
+    xt = h.ax_ts.xticks[]; v, l = xt(1982.0, 2026.0); @test v == collect(1985.0:5:2025.0) && l[1] == "1985"          # a long record: the year ticks
+    v, l = xt(2020.07, 2020.09); @test length(v) >= 2 && length(v) == length(l) && all(x -> 2020.07 - 1e-9 <= x <= 2020.09 + 1e-9, v)   # a few days: Makie's ticks, not none
+    # the cursor box keeps its width while the text changes, so the box after it stays
+    w0 = h.cursor_inset.box[].widths[1]; @test w0 == 6 * 42 + 12
+    day!(h, 3); @test h.cursor_inset.box[].widths[1] == w0
+    fail_zarr!(true); day!(h, 4); @test occursin("map shows", h.cursor_text[]) && h.cursor_inset.box[].widths[1] == w0; fail_zarr!(false)   # the long form: the same width
+    # the MP4 button is not shown (its code and the export still work: see the MP4 testset)
+    @test !h.export_btns.video.blockscene.visible[] && h.export_btns.video.label[] == "Save animation as MP4"
+    h.open_group[] = 6; @test !h.export_btns.video.blockscene.visible[] && h.export_btns.polygon.blockscene.visible[]          # opening the Export group does not bring it back
+    @test colorbuffer(app.fig) isa AbstractMatrix
+end
+
+@testset "step A: the y label on one line, Details and Activity filled to their width" begin
+    app = build(); h = app.handles; colorbuffer(app.fig)
+    # the y label: the whole text on one line at a size that fits the panel; two rows only when nothing fits
+    H = h.ts_height[]; @test H > 100 && H == h.ax_ts.scene.viewport[].widths[2] - 8
+    h.series_mode[] = :sst; h.mode_menu.i_selected[] = 2
+    @test h.series_ylabel[] == "Sea-surface temperature\n(degC)" && h.ylabel_text[] == "Sea-surface temperature (degC)" && 10 <= h.ylabel_size[] <= 16 &&
+          ExplorerCore.text_width(h.ylabel_text[], h.ylabel_size[]) <= H && h.ax_ts.ylabel[] == h.ylabel_text[] && h.ax_ts.ylabelsize[] == h.ylabel_size[]
+    h.mode_menu.i_selected[] = 1
+    # the anomaly label (the whole name is 253 px at size 10) is too long for this 214 px panel: the abbreviated words on ONE line, not two rows
+    @test h.ylabel_text[] == "Daily-clim. anomaly (degC, vs 1992–2011)" && h.ylabel_size[] == 11 && !occursin('\n', h.ylabel_text[])
+    @test h.series_title[] == "Daily-climatology anomaly (Zarr)" || !occursin("clim.", h.series_title[])           # the quantity name stays whole in the title
+    @test h.ylabel_text[] == ExplorerCore.ylabel_fit(h.series_ylabel[], H).text && h.ylabel_size[] == ExplorerCore.ylabel_fit(h.series_ylabel[], H).fontsize
+    # the label follows the panel: a shorter panel (the row of the figure is fixed at a smaller height) gives a smaller size or the shorter wording
+    full(txt) = replace(txt, "\n" => " ")
+    rowsize!(app.fig.layout, 2, Fixed(150)); colorbuffer(app.fig)
+    H2 = h.ts_height[]; @test H2 < H && h.ylabel_text[] == ExplorerCore.ylabel_fit(h.series_ylabel[], H2).text && h.ylabel_size[] == ExplorerCore.ylabel_fit(h.series_ylabel[], H2).fontsize
+    @test (h.ylabel_text[] != full(h.series_ylabel[])) || h.ylabel_size[] <= 11                                  # not at the size of the tall panel
+    rowsize!(app.fig.layout, 2, Fixed(400)); colorbuffer(app.fig)
+    H3 = h.ts_height[]; @test H3 > H && h.ylabel_text[] == ExplorerCore.ylabel_fit(h.series_ylabel[], H3).text
+    @test ExplorerCore.text_width(h.ylabel_text[], h.ylabel_size[]) <= H3 || occursin('\n', h.ylabel_text[])
+    # Details and Activity: the lines are as wide as the window allows, no wider
+    for t in (h.details_text[], join(["Details line number $k, a few words more to fill" for k in 1:30], "\n"))
+        L = ExplorerCore.wrap_px(t, ExplorerCore.TEXT_PX, ExplorerCore.TEXT_FS)
+        @test all(l -> ExplorerCore.text_width(l, ExplorerCore.TEXT_FS) <= ExplorerCore.TEXT_PX, L)
+    end
+    for k in 1:6; h.log_activity!(:info, "Entry $k: " * join(fill("words", 14), " ")); end
+    lines = h.activity_lines_obs[]; @test length(lines) > 6 && all(l -> ExplorerCore.text_width(l, ExplorerCore.TEXT_FS) <= ExplorerCore.TEXT_PX, lines)
+    h.open_group[] = 7; @test h.details_win.label.width[] == 258; h.open_group[] = 8; @test h.activity_win.label.width[] == 258             # the window is 258 px wide when its group is open
+    @test colorbuffer(app.fig) isa AbstractMatrix
+end
+

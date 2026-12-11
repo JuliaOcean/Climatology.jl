@@ -64,6 +64,10 @@ end
     @test all(o -> !o.visible[] && all(isnan, o.z[]) && size(o.z[]) == (10, 5), ov)    # hidden, all NaN at start
     @test Makie.to_color(cs[2].color[]) == Makie.to_color(:black); @test Makie.to_color(cs[4].color[]) == Makie.to_color(:white)
     @test Makie.to_color(cs[1].color[]) == Makie.to_color((:white, 0.55)); @test Makie.to_color(cs[3].color[]) == Makie.to_color((:black, 0.55))   # halo: opposite colour, translucent
+    # the colour may be an Observable: the line and its halo follow it
+    col = Observable{Any}(:yellow); o3 = add_contour_overlays!(ax, lon, lat, ((:c, col),))[1]; cs3 = filter(p -> p isa Makie.Contour, ax.scene.plots)[end-1:end]
+    @test o3.color === col && Makie.to_color(cs3[2].color[]) == Makie.to_color(:yellow) && Makie.to_color(cs3[1].color[]) == Makie.to_color((:black, 0.55))
+    col[] = :black; @test Makie.to_color(cs3[2].color[]) == Makie.to_color(:black) && Makie.to_color(cs3[1].color[]) == Makie.to_color((:white, 0.55))
 
     of = OverlayFields((:a, :b); maxfields = 2)
     calls = Tuple[]
@@ -146,8 +150,10 @@ end
     # plots: polygon line and vertices (magenta), pending ring (transparent fill)
     mclick(10, 10); mclick(40, 10); mclick(40, 40); click(btn("Close"))
     magenta = filter(p -> (p isa Makie.Lines || p isa Makie.Scatter) && Makie.to_color(p.color[]) == Makie.to_color(:magenta), ax.scene.plots)
-    @test length(magenta) == 2
+    @test length(magenta) == 2                                                          # the dashed line and the vertices; under the line, a wider halo of the opposite colour
     ln = only(filter(p -> p isa Makie.Lines, magenta)); @test length(ln[1][]) == 4; @test ln[1][][1] == ln[1][][end]   # closed path
+    @test ln.linestyle[] !== nothing && ln.visible[]                                  # dashed
+    halo = filter(p -> p isa Makie.Lines && p.linewidth[] > ln.linewidth[] && p[1][] == ln[1][] && p.linestyle[] === nothing, ax.scene.plots); @test length(halo) == 1 && Makie.to_color(only(halo).color[]) == Makie.to_color((:black, 0.7))
     click(btn("Clear")); click(btn("Click map…"))
     @test isempty(verts()) && tools.mode[] === :none
 end

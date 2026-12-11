@@ -215,6 +215,89 @@ end
     @test polygon_geojson_name([]) == "oisst_polygon.geojson"
 end
 
+@testset "year_ticks: a tick every 1, 2 or 5 years" begin
+    v, l = year_ticks(1982.0, 2026.0); @test v == collect(1985.0:5:2025.0) && l[1] == "1985" && l[end] == "2025"             # the full record: 5 years apart, never more
+    v, _ = year_ticks(1982.0, 2026.0); @test all(x -> x % 5 == 0, v) && maximum(diff(v)) == 5
+    v, _ = year_ticks(2000.0, 2010.0); @test v == collect(2000.0:1:2010.0) && length(v) <= 12
+    v, _ = year_ticks(1995.0, 2020.0); @test v == collect(1995.0:5:2020.0) || maximum(diff(v)) <= 5                           # never wider than 5
+    v, _ = year_ticks(2000.0, 2020.0); @test v == collect(2000.0:2:2020.0)
+    v, l = year_ticks(2020.0, 2021.5); @test v == collect(2020.0:0.25:2021.5) && l[2] == "2020.25" && l[1] == "2020"           # a short view: quarters
+    v, _ = year_ticks(1992.0, 1992.9); @test all(x -> 1992 <= x <= 1992.9, v) && !isempty(v)
+    for (a, b) in ((1982.0, 2026.9), (2024.3, 2026.1), (1990.0, 1991.0), (1950.0, 2050.0)); v, _ = year_ticks(a, b); @test length(v) <= 21 && issorted(v) && all(x -> a - 1e-9 <= x <= b + 1e-9, v); end
+end
+
+@testset "mark colours: contrast with the colormap" begin
+    @test relative_luminance(0, 0, 0) == 0 && isapprox(relative_luminance(1, 1, 1), 1; atol = 1e-12) && isapprox(relative_luminance(1, 0, 0), 0.2126; atol = 1e-12)
+    @test isapprox(contrast_ratio(0.0, 1.0), 21; atol = 1e-9) && contrast_ratio(0.3, 0.3) == 1 && contrast_ratio(1.0, 0.0) == contrast_ratio(0.0, 1.0)
+    @test all(c -> 0 <= c[2] <= 1, MARK_CANDIDATES) && first.(MARK_CANDIDATES) == (:black, :white, :yellow, :cyan, :magenta)
+    # a dark background wants a light mark, a light one a dark mark; empty: the first
+    @test pick_mark_color(fill(0.01, 10)) in (:white, :yellow) && pick_mark_color(fill(0.9, 10)) in (:black, :magenta)
+    @test pick_mark_color(fill(0.0, 5)) == :white && pick_mark_color(fill(1.0, 5)) == :black && pick_mark_color(Float64[]) == :black
+    @test pick_mark_color(fill(0.0, 5); exclude = (:white,)) == :yellow && pick_mark_color(fill(0.0, 5); exclude = first.(MARK_CANDIDATES)) == :white   # exclusion, and the whole list when it leaves nothing
+    # a background that is mostly dark gets a light mark, and one that is mostly light a dark mark (the low quantile of the contrasts decides)
+    @test pick_mark_color(vcat(fill(0.0, 90), fill(1.0, 10))) == :white && pick_mark_color(vcat(fill(0.0, 10), fill(1.0, 90))) == :black
+    # half and half: the winner has the best worst-case contrast of all the candidates
+    mixed = vcat(fill(0.0, 50), fill(1.0, 50)); c = pick_mark_color(mixed)
+    worst(name) = (l = MARK_CANDIDATES[findfirst(x -> x[1] == name, MARK_CANDIDATES)][2]; minimum(contrast_ratio(l, b) for b in mixed))
+    @test worst(c) == maximum(worst(x[1]) for x in MARK_CANDIDATES)
+    # the part of the colormap near a level
+    lums = collect(range(0.0, 1.0; length = 101))
+    @test colormap_background(lums, (-4.0, 4.0), nothing) == lums && colormap_background(lums, (-4.0, 4.0), 9.0) == lums && colormap_background(lums, (-4.0, 4.0), NaN) == lums
+    near = colormap_background(lums, (-4.0, 4.0), 0.0); @test all(x -> 0.35 - 1e-9 <= x <= 0.65 + 1e-9, near) && length(near) >= 29           # level 0 is the middle: 50% ± 15% of the colormap
+    low = colormap_background(lums, (-4.0, 4.0), -4.0); high = colormap_background(lums, (-4.0, 4.0), 4.0)
+    @test minimum(low) == 0.0 && maximum(low) <= 0.15 + 1e-9 && maximum(high) == 1.0 && minimum(high) >= 0.85 - 1e-9                       # at the ends: one side only
+    @test colormap_background([0.5], (0.0, 1.0), 0.5) == [0.5]
+    # mark_colors: dark colormap -> light marks; the SST contour differs from the anomaly contour; the polygon is judged on the whole map
+    dark = fill(0.02, 64); light = fill(0.9, 64)
+    mc = mark_colors(dark, (-4.0, 4.0)); @test mc.anom in (:white, :yellow, :cyan) && mc.sst != mc.anom && mc.polygon == pick_mark_color(dark)
+    mc2 = mark_colors(light, (-1.0, 31.0); sst_level = 15.0, sst_same = true); @test mc2.anom == :black && mc2.sst != mc2.anom && mc2.polygon == :black
+    # the choice of the anomaly contour does not depend on the SST one; a colour does not change when the other contour is switched on
+    a1 = mark_colors(dark, (-4.0, 4.0)).anom; a2 = mark_colors(dark, (-4.0, 4.0); sst_level = 3.0, sst_same = true).anom; @test a1 == a2
+    # near its level a contour lies on part of the colormap only: a dark-then-light colormap, a level in the dark part
+    ramp = collect(range(0.0, 1.0; length = 101)); @test mark_colors(ramp, (0.0, 1.0); anom_level = 0.05, anom_same = true).anom in (:white, :yellow, :cyan)
+    @test mark_colors(ramp, (0.0, 1.0); anom_level = 0.95, anom_same = true).anom in (:black, :magenta)
+    @test mark_colors(ramp, (0.0, 1.0); anom_level = 0.05, anom_same = false).anom == mark_colors(ramp, (0.0, 1.0)).anom                        # a different field on the map: the whole colormap
+end
+
+@testset "text in pixels: text_width, wrap_px, activity_lines_px, ylabel_fit" begin
+    # widths: proportional to the font size, Helvetica's advance widths, a little extra
+    @test text_width("", 9) == 0 && text_width("iiii", 10) < text_width("MMMM", 10) && text_width("abc", 18) ≈ 2 * text_width("abc", 9)
+    @test isapprox(text_width("0123456789", 10), 10 * 0.556 * 10 * 1.03; atol = 1e-9)                              # ten digits at 556 / 1000 em
+    @test text_width("Sea-surface temperature (degC)", 16) < 250 && text_width("é°C…", 9) > 0                       # non-ASCII characters are known
+    @test isapprox(text_width("\u4e2d", 10), 10 * 0.6 * 1.03)                                                          # an unknown character counts 600
+    # wrapping: every line fits, the words are kept in order, a line is broken at a space, and ordinary text fills more than 44 characters
+    txt = "Native Zarr store: ~/work/code/claude_code/Bonito_dev1/OISST_ZARR_OUT (read only); covers 1982-01-01 to 2026-12-02"
+    L = wrap_px(txt, 252, 9); @test all(l -> text_width(l, 9) <= 252, L) && join(L, " ") == txt && length(L) < length(wrap_lines(txt, 44))
+    @test maximum(length, L) > 44 && wrap_px("a b c", 252) == ["a b c"] && wrap_px("one\n\ntwo", 252) == ["one", "", "two"] && wrap_px("", 100) == [""]
+    @test wrap_px("a    b", 100) == ["a b"] && wrap_px("   ", 100) == [""]
+    w = wrap_px("W" ^ 40, 100, 9); @test all(l -> text_width(l, 9) <= 100 || length(l) == 1, w) && join(w) == "W" ^ 40 && length(w) > 1                # a word wider than the line is cut
+    @test wrap_px("W", 1, 9) == ["W"]                                                                              # one character at least, never an endless loop
+    @test_throws ArgumentError wrap_px("a", 0)
+    narrow = wrap_px(txt, 120, 9); wide = wrap_px(txt, 400, 9); @test length(narrow) > length(wide) && all(l -> text_width(l, 9) <= 120, narrow)   # the width is what counts
+    # activity: the same layout as activity_lines (time, tag, indented continuation, at most `maxlines`, "…"), measured in pixels
+    t0 = DateTime(2026, 12, 10, 10, 0)
+    log = activity_add(ActivityEntry[], :info, "first", time = t0)
+    @test activity_lines_px(ActivityEntry[]) == ["No events yet."] && activity_lines_px(log) == ["10:00 info first"]
+    long = activity_add(ActivityEntry[], :refusal, join(fill("The provided anomaly is only in the NetCDF files;", 4), " "); time = t0)
+    ll = activity_lines_px(long); @test length(ll) == 3 && startswith(ll[1], "10:00 refused ") && startswith(ll[2], "  ") && endswith(ll[3], "…") && all(l -> text_width(l, 9) <= 252, ll)
+    mid = activity_lines_px(activity_add(ActivityEntry[], :warning, "w " ^ 150; time = t0); maxlines = 2); @test length(mid) == 2 && endswith(mid[2], "…")
+    @test all(l -> text_width(l, 9) <= 252, activity_lines_px(activity_add(ActivityEntry[], :info, "W" ^ 300; time = t0)))
+    # the y label: one line at the biggest size that fits; two rows at the smallest only when nothing fits
+    sst = "Sea-surface temperature\n(degC)"; anom = "Daily-climatology anomaly\n(degC, vs 1992–2011 mean)"
+    r = ylabel_fit(sst, 5000); @test r.text == "Sea-surface temperature (degC)" && r.fontsize == 16
+    r = ylabel_fit(sst, 260); @test !occursin('\n', r.text) && text_width(r.text, r.fontsize) <= 260 && r.fontsize >= 10
+    ra = ylabel_fit(anom, 300); @test !occursin('\n', ra.text) || ra.fontsize >= 10
+    one = replace(anom, "\n" => " ")
+    @test text_width(one, 10) > 214 && text_width(one, 16) > 400                                                    # the full name on one line is 253 px at size 10: too long for a 214 px panel
+    rb = ylabel_fit(anom, 214); @test rb.text == "Daily-clim. anomaly (degC, vs 1992–2011)" && rb.fontsize == 11 && text_width(rb.text, 11) <= 214           # too long for 214 px: the abbreviated words, on one line
+    rc = ylabel_fit(anom, 150); @test rc.text == anom && rc.fontsize == 11 && maximum(text_width(x, rc.fontsize) for x in split(anom, '\n')) <= 150   # a very short panel: two rows, the font shrunk
+    @test ylabel_short("Daily-climatology anomaly (degC, vs 1992–2011 mean)") == "Daily-clim. anomaly (degC, vs 1992–2011)" && ylabel_short("Sea-surface temperature (degC)") == "Sea-surface temperature (degC)"
+    @test ylabel_fit(anom, 300).text == one && ylabel_fit(anom, 300).fontsize == 11                                  # with 300 px the whole name fits on one line at size 11
+    @test ylabel_fit(anom, 20) == (text = anom, fontsize = 10)
+    @test ylabel_fit(anom, 5000).fontsize == 16 && !occursin('\n', ylabel_fit(anom, 5000).text)
+    @test_throws MethodError ylabel_fit(anom)
+end
+
 @testset "png export helpers" begin
     # rect = (x0, y0, x1, y1), origin at the bottom left; image row 1 is the top
     r, c = crop_ranges((0, 0, 100, 50), (100, 50), (50, 100)); @test r == 1:50 && c == 1:100          # the whole figure

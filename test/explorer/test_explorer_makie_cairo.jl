@@ -139,6 +139,34 @@ end
     dir = mktempdir(); save_cropped(joinpath(dir, "ts.png"), fig, (ax,)); @test isfile(joinpath(dir, "ts.png"))
 end
 
+@testset "add_inset_text!: min_chars keeps the box (and what follows it) from moving when its text changes length" begin
+    fig = Figure(size = (700, 300)); ax = Axis(fig[1, 1]); colorbuffer(fig)
+    cur = Observable("Cursor: 2026-12-02"); a = add_inset_text!(ax, cur; row = 1, min_chars = 42)
+    nxt = add_inset_text!(ax, Observable("Cell 154.875°W, 25.125°N"); after = a)
+    x0 = nxt.box[].origin[1]; w0 = a.box[].widths[1]
+    @test w0 == 6 * 42 + 12                                                          # the short text takes the reserved width
+    cur[] = "Cursor: 2026-12-05  (map shows 2026-12-02)"; @test length(cur[]) == 42 && a.box[].widths[1] == w0 && nxt.box[].origin[1] == x0       # the long form: same box, the next one stays
+    cur[] = "Cursor: 2026-12-05  (no map yet)"; @test a.box[].widths[1] == w0 && nxt.box[].origin[1] == x0
+    plain = add_inset_text!(ax, Observable("ab"); row = 3); @test plain.box[].widths[1] == 6 * 2 + 12      # without min_chars: as before
+    longer = add_inset_text!(ax, Observable("x" ^ 50); row = 4, min_chars = 42); @test longer.box[].widths[1] == 6 * 50 + 12    # a longer text is not cut by it
+end
+
+@testset "selection tools: the marks follow `show`, except while a drawing mode is on" begin
+    fig = Figure(size = (600, 400)); ax = Axis(fig[1, 1]); grid = GridLayout(fig[1, 2]); show = Observable(true); col = Observable{Any}(:yellow)
+    tools = add_selection_tools!(fig, ax, grid; status = Observable(""), on_accept = (lon, lat) -> nothing, show = show, color = col)
+    mine() = filter(p -> p isa Makie.Lines || p isa Makie.Scatter, ax.scene.plots)       # the axis holds nothing else: halo line, dashed line, vertices, proposed-point ring
+    btn(label) = only(filter(b -> b isa Makie.Button && b.label[] == label, fig.content))
+    @test length(mine()) == 4 && all(p -> p.visible[], mine())
+    show[] = false; @test !any(p -> p.visible[], mine())                                 # hidden
+    btn("Draw polygon").clicks[] += 1; @test tools.mode[] === :polygon && all(p -> p.visible[], mine())      # drawing: shown anyway
+    btn("Click map…").clicks[] += 1; @test tools.mode[] === :none && !any(p -> p.visible[], mine())
+    show[] = true
+    lines_ = filter(p -> p isa Makie.Lines, mine()); dashed = only(filter(p -> p.linestyle[] !== nothing, lines_)); halo = only(filter(p -> p.linestyle[] === nothing, lines_))      # a dashed line has a Linestyle, the halo is solid
+    @test Makie.to_color(dashed.color[]) == Makie.to_color(:yellow) && Makie.to_color(halo.color[]) == Makie.to_color((:black, 0.7)) && halo.linewidth[] > dashed.linewidth[]
+    col[] = :black; @test Makie.to_color(dashed.color[]) == Makie.to_color(:black) && Makie.to_color(halo.color[]) == Makie.to_color((:white, 0.7))   # follows the colour
+    @test colorbuffer(fig) isa AbstractMatrix
+end
+
 @testset "polygons that may be empty: visible only with points (CairoMakie fails on a visible empty one)" begin
     # the pattern of the density panels in the notebook: visible = class switched on AND an outline to draw
     for (pts, on) in ((Point2f[], true), (Point2f[], false), ([Point2f(0, 0), Point2f(1, 0), Point2f(1, 1)], true))
@@ -170,8 +198,9 @@ end
     # a new text keeps the offset, clamped: a shorter text never leaves the window empty
     w.offset[] = 11; lines[] = string.("new ", 1:25)
     @test w.offset[] == 6 && first(split(string(w.label.text[]), "\n")) == "new 7" && w.hint.text[] == "6 more above"
-    lines[] = ["only", "two"]; @test w.offset[] == 0 && split(string(w.label.text[]), "\n") == ["only", "two"] && w.hint.text[] == ""
-    lines[] = String[]; @test string(w.label.text[]) == "" && w.offset[] == 0
+    # a short text is padded with empty lines to the height of the window (a Label with valign = :top draws a short text at the bottom of a taller box otherwise)
+    lines[] = ["only", "two"]; rows = split(string(w.label.text[]), "\n"); @test w.offset[] == 0 && rows[1:2] == ["only", "two"] && all(isempty, rows[3:end]) && length(rows) == 19 && w.hint.text[] == ""
+    lines[] = String[]; @test all(isempty, split(string(w.label.text[]), "\n")) && w.offset[] == 0
     # the caller can share the offset (an Activity reset to the top: offset[] = 0)
     lines[] = string.("x", 1:40); w.offset[] = 15; w.offset[] = 0; @test first(split(string(w.label.text[]), "\n")) == "x1"
     @test_throws MethodError add_scroll_text!(g, ["not an observable"])

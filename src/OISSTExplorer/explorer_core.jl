@@ -19,11 +19,12 @@ module ExplorerCore
 using Dates
 
 export FRAME_CENTRE, FRAME_WEST, FRAME_EAST, parse_centre, PLAY_DEFAULT_TEXT, PLAY_MAX_FPS, PLAY_MAX_STEP, parse_play_speed, play_speed_text, play_next, MP4_MAX_FRAMES, video_days, frame_west, frame_east, edge_label, range_label, centre_label, reframe_polygon, data_to_display, display_to_data, display_path, display_order, to_display_order,
-       from_display_order, mask_spans, wrap180, lon_label, lat_label, lon_ticks, lat_ticks,
+       from_display_order, mask_spans, wrap180, lon_label, lat_label, lon_ticks, lat_ticks, year_ticks,
        resolve_range, PolyState, poly_add, poly_close, poly_undo, poly_clear, poly_text,
        point_in_polygon, polygon_simple, polygon_check, polygon_reason, polygon_mask, masked_mean, polygon_stat, polygon_stat_text,
        real_path, tilde_path, validate_output_dir, resolve_output_dir, prepare_output, OUTPUT_ENV, OUTPUT_DIRNAME,
-       crop_ranges, export_slug, polygon_geojson, polygon_geojson_name, build_snapshot, write_snapshot, snapshot_name, dashboard_name, details_text, clip_path, clip_paths_in, wrap_lines, window_lines, scroll_hint, activity_lines, TEXT_WIDTH_CHARS, poly_log_event, missing_days_text, lonlat_label, native_unavailable_text, refusal_transition, cursor_readout, series_title, series_insert, box_centre, ActivityEntry, ACTIVITY_CAP, ACTIVITY_SEVERITIES, activity_add, dates_for_series, SNAPSHOT_SCHEMA, toggle_mode, click_action, propose_point, accept_point, POINT_HINT, fmt_level, contour_xlabel,
+       crop_ranges, export_slug, polygon_geojson, polygon_geojson_name, build_snapshot, write_snapshot, snapshot_name, dashboard_name, details_text, clip_path, clip_paths_in, wrap_lines, window_lines, scroll_hint, activity_lines, TEXT_WIDTH_CHARS, TEXT_PX, TEXT_FS, text_width, wrap_px, activity_lines_px, ylabel_short, ylabel_fit, poly_log_event, missing_days_text, lonlat_label, native_unavailable_text, refusal_transition, cursor_readout, series_title, series_insert, box_centre, ActivityEntry, ACTIVITY_CAP, ACTIVITY_SEVERITIES, activity_add, dates_for_series, SNAPSHOT_SCHEMA, toggle_mode, click_action, propose_point, accept_point, POINT_HINT, fmt_level, contour_xlabel,
+       relative_luminance, contrast_ratio, MARK_CANDIDATES, pick_mark_color, colormap_background, mark_colors,
        NAME_SST, NAME_ANOM_PROVIDED, NAME_ANOM_MONTHLY, NAME_ANOM_DAILY, quantity_name, quantity_definition, map_title, series_quantity, provenance_text,
        value_density, density_bands, band_outline, density_title, density_note
 
@@ -275,6 +276,15 @@ Latitude ticks for the view: 10° for the whole map, never more than 20° apart 
 small map, 2, 5 and 10° steps are used when zoomed).
 """
 lat_ticks(vmin, vmax; coarse = false) = _ticks(vmin, vmax, (0.25, 0.5, 1, 2, 5, 10, 20), coarse ? 9 : 19, lat_label)
+
+"""
+    year_ticks(vmin, vmax) -> (values, labels)
+
+Ticks of the time series' x axis (decimal years) for the view `vmin ... vmax`, at multiples of the step: 1, 2 or 5 years (the smallest
+that gives at most 12 ticks, never more than 5 years apart, so a record of 40 years has a tick every 5 years), and 0.25 or 0.5 year when
+less than 3 years are in view. A whole-year tick is labelled with the year (`1995`), a fraction as `2020.5`.
+"""
+year_ticks(vmin, vmax) = _ticks(vmin, vmax, (0.25, 0.5, 1, 2, 5), 12, y -> _num(y; digits = 2))
 
 # ---- Date range -------------------------------------------------------------------------------------
 
@@ -1018,6 +1028,112 @@ function activity_lines(log::AbstractVector{ActivityEntry}; width::Integer = TEX
     return out
 end
 
+# ---- Text measured in pixels ----------------------------------------------------------------------------------------
+#
+# The character counts above (44 per line) are an estimate for the worst case, so ordinary text used only two thirds of the window. These functions use the
+# advance widths of Helvetica (the default font of Makie, TeX Gyre Heros, has the same ones; a browser's Helvetica or Arial too), in 1/1000 em, so a line can be
+# filled to the pixel width of its label. An unlisted character counts 600. The width is raised by 3 percent, so a font a little wider than Helvetica still fits.
+
+const _HELV = let d = Dict{Char,Int}()
+    for (w, cs) in ((278, " !,./:;[\\]ift"), (222, "ijl"), (191, "'"), (260, "|"), (333, "()-`r"), (334, "{}"), (355, "\""), (389, "*"), (400, "°"),
+                    (469, "^"), (500, "Jckvxyzs"), (556, "#\$?_0123456789abdeghnopquL–é"), (584, "+<=>~"), (611, "FTZ"), (667, "ABEKPSVXY&"),
+                    (722, "CDHNRUw"), (778, "GOQ"), (833, "Mm"), (889, "%"), (944, "W"), (1000, "…"), (1015, "@"))
+        for c in cs; d[c] = w; end
+    end
+    d
+end
+const _WIDTH_MARGIN = 1.03
+
+"Width in pixels of the text of a label of font size `fs` (about 3 percent more than Helvetica's, so a slightly wider font still fits)."
+text_width(s, fs) = Float64(fs) * sum((get(_HELV, c, 600) for c in String(s)); init = 0) / 1000 * _WIDTH_MARGIN
+
+"Pixel width of the text lines of the Details and Activity windows (the label is 258 px wide, 6 px are kept free) and their font size."
+const TEXT_PX = 252
+const TEXT_FS = 9
+
+"""
+    wrap_px(text, maxpx, fs = TEXT_FS) -> Vector{String}
+
+Like `wrap_lines`, but a line is as long as `maxpx` pixels allow (`text_width`, font size `fs`) instead of a number of characters: existing line breaks stay, a line is
+broken at spaces, and a word wider than `maxpx` is cut into the longest pieces that fit (one character at least).
+"""
+function wrap_px(text, maxpx::Real, fs::Real = TEXT_FS)
+    maxpx > 0 || throw(ArgumentError("maxpx must be positive"))
+    out = String[]
+    for par in split(String(text), '\n')
+        line = ""
+        for word in split(par, ' '; keepempty = false)
+            chars = collect(word)
+            while length(chars) > 1 && text_width(String(chars), fs) > maxpx
+                isempty(line) || (push!(out, line); line = "")
+                k = 1
+                while k < length(chars) && text_width(String(chars[1:k+1]), fs) <= maxpx; k += 1; end
+                push!(out, String(chars[1:k])); chars = chars[k+1:end]
+            end
+            w = String(chars)
+            if isempty(line)
+                line = w
+            elseif text_width(line * " " * w, fs) <= maxpx
+                line = line * " " * w
+            else
+                push!(out, line); line = w
+            end
+        end
+        (isempty(line) && !isempty(strip(par))) || push!(out, line)
+    end
+    return out
+end
+
+"""
+    activity_lines_px(log; maxpx = TEXT_PX, fs = TEXT_FS, maxlines = 3) -> Vector{String}
+
+`activity_lines` with the line length in pixels: the same lines (time, tag, message; the next lines of an entry indented by two spaces; at most `maxlines` per
+entry, the last one ending in "…" when the message is longer), each as wide as `maxpx` allows.
+"""
+function activity_lines_px(log::AbstractVector{ActivityEntry}; maxpx::Real = TEXT_PX, fs::Real = TEXT_FS, maxlines::Integer = 3)
+    isempty(log) && return ["No events yet."]
+    indent = text_width("  ", fs)
+    out = String[]
+    for e in log
+        w = wrap_px(string(Dates.format(e.time, "HH:MM"), " ", _ACTIVITY_TAG[e.severity], " ", e.message), maxpx - indent, fs)
+        if length(w) > maxlines
+            w = w[1:maxlines]; l = w[end]
+            while !isempty(l) && text_width(l * "…", fs) > maxpx - indent; l = l[1:prevind(l, lastindex(l))]; end
+            w[end] = l * "…"
+        end
+        append!(out, [i == 1 ? l : "  " * l for (i, l) in enumerate(w)])
+    end
+    return out
+end
+
+"""
+    ylabel_short(text) -> String
+
+The abbreviated form of a y label, for a panel too short for the whole name: "Daily-clim." for "Daily-climatology" and the word "mean" left out of the reference
+period. The names `NAME_*` stay whole everywhere else (the series title, Details, the files); this is only for the one line beside the axis. A text with nothing to
+abbreviate is returned as it is.
+"""
+ylabel_short(text) = replace(String(text), "Daily-climatology" => "Daily-clim.", "1992–2011 mean" => "1992–2011")
+
+"""
+    ylabel_fit(text, avail; fs_max = 16, fs_min = 10) -> (text, fontsize)
+
+The y label of a panel `avail` pixels high. `text` has its two rows separated by a line break. The label goes on ONE line (the break turned into a space) at the
+largest font size from `fs_max` down to `fs_min` that fits; if the whole name does not fit even at `fs_min`, the abbreviated form (`ylabel_short`) is tried the same way;
+if that does not fit either, the two rows are kept and the largest size at which the wider row fits is used (`fs_min` when even that is too wide).
+"""
+function ylabel_fit(text, avail::Real; fs_max::Integer = 16, fs_min::Integer = 10)
+    two = String(text); one = replace(two, "\n" => " ")
+    for cand in unique((one, ylabel_short(one))), fs in fs_max:-1:fs_min
+        text_width(cand, fs) <= avail && return (text = cand, fontsize = fs)
+    end
+    rows = split(two, '\n')
+    for fs in fs_max:-1:fs_min
+        maximum(text_width(r, fs) for r in rows) <= avail && return (text = two, fontsize = fs)
+    end
+    return (text = two, fontsize = fs_min)
+end
+
 """
     refusal_transition(prev_reason, reason) -> (log::Bool, new_reason)
 
@@ -1201,6 +1317,75 @@ function contour_xlabel(entries; base = "longitude")
     return isempty(parts) ? base : base * "   |   contours: " * join(parts, ", ")
 end
 
+# ---- Colours of the marks drawn on the map ---------------------------------------------------------------
+#
+# The contour lines and the polygon outline are drawn over a colormap, so one fixed colour cannot be read on every part of every colormap.
+# The colour is chosen from a short list of named colours by its contrast (WCAG: (L1 + 0.05) / (L2 + 0.05), L the relative luminance) with
+# the colours the mark lies over: the colormap near the contour's level when the map shows that same field, else the whole colormap. The
+# score of a colour is a low quantile of the contrasts (a few extreme colours of the colormap do not decide), and the best one wins.
+
+_srgb_lin(c) = c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055)^2.4
+
+"""
+    relative_luminance(r, g, b) -> Float64
+
+WCAG relative luminance of an sRGB colour (components 0...1): 0 for black, 1 for white.
+"""
+relative_luminance(r, g, b) = 0.2126 * _srgb_lin(Float64(r)) + 0.7152 * _srgb_lin(Float64(g)) + 0.0722 * _srgb_lin(Float64(b))
+
+"    contrast_ratio(l1, l2) -> Float64\n\nWCAG contrast ratio of two relative luminances, 1 (same) to 21 (black on white)."
+contrast_ratio(l1, l2) = (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+
+"The colours a mark may take, as `(name, relative luminance)`; the name is a plain colour name, so it can be said in a label."
+const MARK_CANDIDATES = ((:black, 0.0), (:white, 1.0), (:yellow, 0.9278), (:cyan, 0.7874), (:magenta, 0.2848))
+
+"""
+    pick_mark_color(background; candidates = MARK_CANDIDATES, exclude = (), q = 0.2) -> Symbol
+
+The candidate whose contrast with the `background` luminances is best, scored by the quantile `q` of its contrasts (the lowest values
+count most, but the few extreme ones do not). The first of equal scores wins. Names in `exclude` are not used (so two marks can differ);
+if that leaves nothing, the list is used whole. An empty `background` gives the first candidate.
+"""
+function pick_mark_color(background; candidates = MARK_CANDIDATES, exclude = (), q = 0.2)
+    c = filter(x -> !(x[1] in exclude), collect(candidates))
+    isempty(c) && (c = collect(candidates))
+    isempty(background) && return c[1][1]
+    score(l) = (r = sort!([contrast_ratio(l, b) for b in background]); r[clamp(ceil(Int, q * length(r)), 1, length(r))])
+    best = argmax([score(x[2]) for x in c])
+    return c[best][1]
+end
+
+"""
+    colormap_background(lums, colorrange, level; width = 0.15) -> Vector{Float64}
+
+The luminances (`lums`: one per colormap entry, in colormap order) a contour at `level` lies over, when the map shows the same field: the entries
+within `width` (a fraction of the colormap) of the position of `level` in `colorrange`. When the level is `nothing`, outside the range, or the range
+is empty, the whole colormap (the mark may lie anywhere on it).
+"""
+function colormap_background(lums, colorrange, level; width = 0.15)
+    n = length(lums)
+    (level === nothing || n < 2) && return collect(Float64, lums)
+    lo, hi = Float64(colorrange[1]), Float64(colorrange[2])
+    t = (Float64(level) - lo) / (hi - lo)
+    (isfinite(t) && 0 <= t <= 1) || return collect(Float64, lums)
+    sel = [Float64(lums[i]) for i in 1:n if abs((i - 1) / (n - 1) - t) <= width]
+    return isempty(sel) ? collect(Float64, lums) : sel
+end
+
+"""
+    mark_colors(lums, colorrange; anom_level = nothing, anom_same = false, sst_level = nothing, sst_same = false) -> (anom, sst, polygon)
+
+The colours (names from `MARK_CANDIDATES`) of the anomaly contour, the SST contour and the polygon outline for a colormap with luminances `lums` and the
+map's `colorrange`. A contour is judged over the colormap near its level when the map shows the same kind of field (`anom_same`, `sst_same`), else over the
+whole colormap. The SST contour never takes the anomaly contour's colour (both are drawn together), whether or not the anomaly contour is on, so a colour
+does not change when the other contour is switched. The polygon is judged over the whole colormap.
+"""
+function mark_colors(lums, colorrange; anom_level = nothing, anom_same = false, sst_level = nothing, sst_same = false)
+    anom = pick_mark_color(anom_same ? colormap_background(lums, colorrange, anom_level) : lums)
+    sst = pick_mark_color(sst_same ? colormap_background(lums, colorrange, sst_level) : lums; exclude = (anom,))
+    return (anom = anom, sst = sst, polygon = pick_mark_color(lums))
+end
+
 # ---- Names of the plotted quantities, and the provenance line -----------------------------------------
 #
 # Four distinct quantities, four fixed names: no label may use one ambiguous "SST anomaly" for two of them.
@@ -1230,7 +1415,7 @@ One short phrase that says how the quantity is made. `variable` is a map variabl
 """
 quantity_definition(variable) = variable == "sst" ? "daily SST" :
     variable == "anom" ? "the anomaly variable stored in the OISST file" :
-    variable == "anom_recompute" ? "SST minus the 1992–2011 monthly climatology" :
+    variable == "anom_recompute" ? "SST minus the 1992–2011 monthly climatology (interpolated in time between the middles of the months)" :
     variable == "series_anomaly" ? "SST minus the 1992–2011 calendar-day mean of the same cell or polygon" :
     throw(ArgumentError("unknown quantity \"$variable\""))
 

@@ -18,7 +18,7 @@ module OISSTAdapter
 using Dates
 import ...Climatology: SST_FILES, SST_coarse_grain, SST_timeseries   # three dots: OISSTAdapter -> OISSTExplorer -> Climatology (the package being loaded)
 
-export OISSTAdapterData, map_sources, map_check, map_field, zarr_clamp, zarr_coverage, newer_file_days, start_index, clim_month, point_series_sources, point_series,
+export OISSTAdapterData, map_sources, map_check, map_field, zarr_clamp, zarr_coverage, newer_file_days, start_index, clim_month, clim_weights, clim_field, point_series_sources, point_series,
        region_series_check, region_series, REGION_MAX_CELLS, snapshot_meta
 
 """
@@ -99,16 +99,45 @@ function clim_month(a::OISSTAdapterData, m::Integer)
     end
 end
 
-# Zarr holds the absolute SST only, so the monthly-climatology anomaly is SST minus the monthly climatology (the same
-# arithmetic as SST_FILES.read_map). Same colour range and colormap as SST_FILES.map_data. The app writes its own map title
-# (explorer_core.map_title); this one only matches it.
+"""
+    clim_weights(date) -> (m1, m2, w)
+
+The monthly climatology is a value per month, taken as the value at the middle of the month. On `date` the climatology is
+`(1 - w) * clim[m1] + w * clim[m2]`, with `m1` and `m2` the two months whose middles surround the date (December and January wrap),
+`w` in `[0, 1)`. Day `d` of a month of `n` days is at `(d - 0.5) / n` of the month, its middle at 0.5. So the climatology changes a little
+every day and has no step at the end of a month (a step there would show as a jump in the anomaly map, its contours and the polygon mean).
+"""
+function clim_weights(date::Date)
+    m, n = month(date), daysinmonth(date)
+    pos = (day(date) - 0.5) / n
+    return pos >= 0.5 ? (m, mod1(m + 1, 12), pos - 0.5) : (mod1(m - 1, 12), m, pos + 0.5)
+end
+
+"""
+    clim_field(a, date) -> Matrix{Float32}
+
+The monthly climatology (lon, lat) on `date`, interpolated linearly in time between the middles of the months (`clim_weights`). NaN
+where either month is missing. Each month is read once (`clim_month`).
+"""
+function clim_field(a::OISSTAdapterData, date::Date)
+    m1, m2, w = clim_weights(date)
+    f1 = clim_month(a, m1)
+    w == 0 && return copy(f1)
+    f2 = clim_month(a, m2)
+    wf = Float32(w)
+    return @. (1f0 - wf) * f1 + wf * f2
+end
+
+# Zarr holds the absolute SST only, so the monthly-climatology anomaly is SST minus the monthly climatology of that day (`clim_field`: the
+# monthly values interpolated in time, no step at the end of a month). Colour range and colormap as SST_FILES.map_data gives for the anomaly.
+# The app writes its own map title (explorer_core.map_title); this one only matches it.
 function zarr_map(a::OISSTAdapterData, i, variable)
     dt = a.days.dates[i]
     t = Base.invokelatest(a.native.mod.time_index, a.native.store, dt)
     t === nothing && error("$(dt) is not on the Zarr time axis")
     z = Base.invokelatest(a.native.mod.map_day, a.native.store, t)
     if variable == "anom_recompute"
-        z = z .- clim_month(a, month(dt))
+        z = z .- clim_field(a, dt)
         (field = z, colorrange = (-4.0, 4.0), colormap = :curl,
          title = "Monthly-climatology anomaly, $(dt)")
     else
@@ -116,11 +145,17 @@ function zarr_map(a::OISSTAdapterData, i, variable)
     end
 end
 
+# The monthly-climatology anomaly from the files is the file's SST minus `clim_field`, the same as under Zarr (not SST_FILES.read_map's
+# anomaly, which subtracts the climatology of the month as a whole).
 function file_map(a::OISSTAdapterData, i, variable)
-    d = a.map_data(; variable = variable, file = a.days.files[i],
-        file_climatology = variable == "anom_recompute" ? a.file_climatology : "")
-    (field = Float32[ismissing(v) ? NaN32 : Float32(v) for v in d.field], colorrange = d.colorrange,
-     colormap = d.colormap, title = d.title)
+    anom = variable == "anom_recompute"
+    d = a.map_data(; variable = anom ? "sst" : variable, file = a.days.files[i], file_climatology = "")
+    z = Float32[ismissing(v) ? NaN32 : Float32(v) for v in d.field]
+    if anom
+        dt = a.days.dates[i]
+        return (field = z .- clim_field(a, dt), colorrange = (-4.0, 4.0), colormap = :curl, title = "Monthly-climatology anomaly, $(dt)")
+    end
+    return (field = z, colorrange = d.colorrange, colormap = d.colormap, title = d.title)
 end
 
 """
