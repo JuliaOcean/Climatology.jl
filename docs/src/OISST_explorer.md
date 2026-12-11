@@ -90,9 +90,10 @@ The app does not repeat this definition; this paragraph is where it is written.
 
 ### Controls
 
-Seven groups in a column at the top right. Click a group name to open it; opening one closes the others. *Selection* is open at the start.
+Eight groups in a column at the top right. Click a group name to open it; opening one closes the others. *Locations* is open at the start.
 
-- **Map**: the field, its source (*Zarr store* or *NetCDF files*), the colormap, the *Centre* of the map, and the animation (*Play*, *Cycle*, *Speed*).
+- **Data**: what is shown and where it is read from. *Field* (monthly-climatology anomaly, provided anomaly, SST), *Map* (the source of the map: *Zarr store* or *NetCDF files*), *Shows* (what the time series shows: SST, daily anomaly or both) and *Time series* (the source of the series: the native 0.25° cell or the 10° box mean).
+- **Time**: the *Dates* range and the *Running mean* of the series, then the animation (*Play*, *Cycle*, *Speed*).
   *Play* shows the days one after another on the map, the contours and the date line of the series, from the day on the slider to the last day of the *Dates* range
   (from its first day when the slider is already at the end). It is one button: *Play*, then *Pause* (stops where it is), then *Resume* (goes on from there). With *Cycle* on (the default) the animation goes back to
   the first day at the end of the range and keeps playing until *Pause*; with it off it stops at the last day. *Speed* takes two numbers, **frames per second, days per frame**
@@ -102,14 +103,14 @@ Seven groups in a column at the top right. Click a group name to open it; openin
   shown (the Activity says why). The series, the polygon and everything else stay as they are. *How smooth it is* depends on how fast a map is read: the Zarr store is
   chunked for point series (30x30x30), so a full map costs about 0.15 s, and the animation then runs at 5 to 7 frames per second at best whatever the speed asked
   for. A layout made for maps (for instance 120x120x7, about 0.04 s per map) would be smoother; see `notes/performance_ZZarr_layouts.md`.
+- **Display**: the *Colormap*, the *Central longitude* of the map and *Marks*.
 - **Marks** switches the selected point, its 10° box and the polygon on the map on or off (also in the saved PNGs). While *Select point* or *Draw polygon* is active the polygon and the proposed point are shown anyway, so you never draw blind.
   The two contours and the polygon outline take their colours from the colormap (black, white, or a light colour, whichever has the best contrast with the colormap near the contour's level when the map shows the same field, else with the whole colormap); the *longitude* label under the map names the colours in use.
   The polygon is dashed, over a wider solid line of the opposite light or dark colour.
-- **Series**: what to show (SST, daily anomaly or both), the running mean, the *Dates* range and the series source.
-- **Selection**: three rows of buttons. *Select point* (click the map, then *Accept*), with the location box to their right: type `lon, lat` and press Enter, or click elsewhere. *Draw polygon*, *Close* and *Polygon series* below; *Undo* and *Clear* in the third row.
+- **Locations**: three rows of buttons. *Select point* (click the map, then *Accept*), with the location box to their right: type `lon, lat` and press Enter, or click elsewhere. *Draw polygon*, *Close* and *Polygon series* below; *Undo* and *Clear* in the third row.
   A closed polygon shows the area-weighted mean of the plotted map field inside it. *Polygon series* reads the full record of the native cells inside it.
-  Every text box of the column (*Centre*, *Speed*, *Dates*, the location and the two contour levels) works the same way: Enter or leaving the box applies the text, Escape puts the last valid text back, and a text that is not valid is refused (the Activity says why) and the box goes back to the last valid value.
-- **Analysis / overlays**: marine extremes on or off, the classification, and fixed-value contour levels (°C) for the monthly-climatology anomaly and for SST.
+  Every text box of the column (*Central longitude*, *Speed*, *Dates*, the location and the two contour levels) works the same way: Enter or leaving the box applies the text, Escape puts the last valid text back, and a text that is not valid is refused (the Activity says why) and the box goes back to the last valid value.
+- **Analysis**: marine extremes on or off, the classification, and fixed-value contour levels (°C) for the monthly-climatology anomaly and for SST.
 - **Export**: see below.
 - **Details** and **Activity**: scrolling text windows, see [below](@ref OISST-Explorer-details).
 
@@ -239,7 +240,7 @@ The reader only knows this layout (`sst_30x30x30.zarr`); the other layouts are n
 
 ## Limits
 
-- The *Centre* box in the Map group changes it while the figure is open: type a longitude in degrees east (`-160`, `20`, `180`, or `160W`, `20°E`) and press Enter (or click elsewhere), as for *Dates* and *Location*;
+- The *Central longitude* box in the Display group changes it while the figure is open: type a longitude in degrees east (`-160`, `20`, `180`, or `160W`, `20°E`) and press Enter (or click elsewhere), as for *Dates* and *Location*;
   an empty box is the default, a text that is not one longitude is refused and the box goes back to the value in use (the Activity says why). The box always shows the longitude in `(-180, 180]` (`200` becomes `-160`).
   The map, the contour overlays, the marker and the proposed point move in place and nothing is read again; the view is reset to the whole map. A polygon moves with the map, unless the new edge of the map would cut it: then it is cleared and the
   Activity says so (a polygon series already on screen is not affected).

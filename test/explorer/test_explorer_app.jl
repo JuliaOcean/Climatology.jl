@@ -33,7 +33,7 @@ isf(d) = isapprox(fanom(d); atol = 1e-4)
 build(; centre = 20.0, kw...) = build_explorer(; app_kwargs(; kw...)..., jld2 = Climatology.JLD2, centre = centre)
 messages(h) = [e.message for e in h.activity[]]                  # newest first
 
-const GROUPS = ["Map", "Series", "Selection", "Analysis / overlays", "Export", "Details", "Activity"]
+const GROUPS = ["Data", "Time", "Locations", "Display", "Analysis", "Export", "Details", "Activity"]
 
 @testset "build_explorer: the figure and what it returns" begin
     app = build(); h = app.handles
@@ -48,12 +48,12 @@ const GROUPS = ["Map", "Series", "Selection", "Analysis / overlays", "Export", "
     app2 = build(); @test app2.fig !== app.fig && app2.handles.map_shown[].date == h.map_shown[].date
 end
 
-@testset "build_explorer: the seven control groups, Selection open at the start" begin
+@testset "build_explorer: the eight control groups, Locations open at the start" begin
     h = build().handles
-    @test length(h.group_btns) == 7
+    @test length(h.group_btns) == 8
     labels = [b.label[] for b in h.group_btns]
     @test [chop(l; head = 2, tail = 0) for l in labels] == GROUPS                                       # without the "▸ " or "▾ " mark
-    @test h.open_group[] == 3 && labels[3] == "▾ Selection" && count(startswith("▾"), labels) == 1 && count(startswith("▸"), labels) == 6
+    @test h.open_group[] == 3 && labels[3] == "▾ Locations" && count(startswith("▾"), labels) == 1 && count(startswith("▸"), labels) == 7
 end
 
 @testset "build_explorer: start state with a Zarr store (the last Zarr day, not the newest file day)" begin
@@ -779,28 +779,61 @@ end
 @testset "accordion: one group open at a time, closed groups at size 0" begin
     app = build(); h = app.handles; gb = h.group_btns; rows() = Float64[r.x for r in h.controls.rowsizes]
     opened() = findall(b -> startswith(b.label[], "▾"), gb)
-    @test opened() == [3] && h.open_group[] == 3 && rows()[3] > 100 && all(==(16.0), rows()[[1, 2, 4, 5, 6, 7]])
+    @test opened() == [3] && h.open_group[] == 3 && rows()[3] > 100 && all(==(16.0), rows()[[1, 2, 4, 5, 6, 7, 8]])
     sel = [h.poly_series_btn, polybtn(app, "Draw polygon")]
     full = Dict(b => (b.width[], b.height[]) for b in sel)
     @test all(b -> full[b][1] > 0 && full[b][2] > 0, sel)
-    @test h.var_menu.width[] == 0 && h.var_menu.height[] == 0                               # Map group is closed at the start: its menu takes no mouse events
+    @test h.var_menu.width[] == 0 && h.var_menu.height[] == 0                               # the Data group is closed at the start: its menu takes no mouse events
     bodyh = Float64[]
-    for i in 1:7
+    for i in 1:8
         gb[i].clicks[] += 1
         @test h.open_group[] == i && opened() == [i] && count(>(16.0), rows()) == 1 && rows()[i] > 16.0
         push!(bodyh, rows()[i] - 16.0 - 2.0)
         i == 3 || @test all(b -> (b.width[], b.height[]) == (0, 0), sel)                      # the blocks of a closed group take no mouse events
         i == 3 && @test all(b -> (b.width[], b.height[]) == full[b], sel)
-        i == 1 && @test h.var_menu.height[] > 0 && h.var_menu.width[] > 0 && h.series_menu.height[] == 0 && h.series_menu.width[] == 0
-        i == 2 && @test h.series_menu.height[] > 0 && h.var_menu.height[] == 0
+        i == 1 && @test h.var_menu.height[] > 0 && h.var_menu.width[] > 0 && h.cmap_menu.height[] == 0 && h.cmap_menu.width[] == 0
+        i == 2 && @test h.range_box.height[] > 0 && h.var_menu.height[] == 0
     end
-    @test bodyh[6] == bodyh[7] && bodyh[6] == 207.0                                           # Details and Activity: 18 lines of text, the button strip and the gaps
-    @test sum(rows()) == 7 * 16 + 2 + bodyh[7]                                                # one body and seven headers
-    gb[7].clicks[] += 1; @test h.open_group[] === nothing && isempty(opened()) && all(==(16.0), rows())      # the open group's own button closes it
+    @test bodyh[7] == bodyh[8] && bodyh[7] == 207.0                                           # Details and Activity: 18 lines of text, the button strip and the gaps
+    @test sum(rows()) == 8 * 16 + 2 + bodyh[8]                                                # one body and eight headers
+    gb[8].clicks[] += 1; @test h.open_group[] === nothing && isempty(opened()) && all(==(16.0), rows())      # the open group's own button closes it
     @test all(b -> (b.width[], b.height[]) == (0, 0), sel) && h.var_menu.width[] == 0
     gb[3].clicks[] += 1; @test h.open_group[] == 3 && all(b -> (b.width[], b.height[]) == full[b], sel)         # sizes come back unchanged
-    h.open_group[] = 5; @test opened() == [5] && h.open_group[] == 5                                          # the Observable does the same as the buttons
+    h.open_group[] = 6; @test opened() == [6] && h.open_group[] == 6                                          # the Observable does the same as the buttons
     @test Makie.colorbuffer(app.fig) isa AbstractMatrix                                                       # and the figure still renders
+end
+
+@testset "menus: every control is in its group, in the order Data, Time, Locations, Display, Analysis" begin
+    app = build(); h = app.handles
+    where_ = Dict(
+        1 => (:var_menu, :map_menu, :mode_menu, :series_menu),
+        2 => (:range_box, :nday_menu, :play_btn, :cycle_toggle, :speed_box),
+        3 => (:loc_box, :poly_series_btn),
+        4 => (:cmap_menu, :centre_box, :marks_toggle),
+        5 => (:extremes_on, :class_menu, :anom_level_box, :sst_level_box))
+    names = union(values(where_)...)
+    @test length(names) == 18                                                                 # 4 + 5 + 2 + 3 + 4: none lost, none twice
+    for i in 1:5
+        h.open_group[] = i; sleep(0.1)
+        for n in names
+            b = getproperty(h, n); mine = n in where_[i]
+            @test (b.height[] > 0 && b.width[] > 0) == mine
+        end
+    end
+    h.open_group[] = 3
+    # the row labels name the quantity, not the file format: Map, Time series, Central longitude; the sub-headings of the Time group
+    txt = Set(String[l.text[] for l in app.fig.content if l isa Label && l.text[] isa String])
+    @test all(in(txt), ("Field:", "Map:", "Shows:", "Time series:", "Dates:", "Running mean:", "Play:", "Cycle:", "Speed:", "Series range", "Animation",
+                        "Colormap:", "Central longitude:", "Marks:", "Classify:", "Mon. anom. (°C):", "SST contour (°C):"))
+    @test !any(in(txt), ("Centre:", "Source:", "Series", "Selection:", "Location:"))
+    # one left edge for every widget of a group: the labels end at the same x and the widgets start at the same x
+    h.open_group[] = 1; sleep(0.1)
+    xs = [getproperty(h, n).layoutobservables.computedbbox[].origin[1] for n in where_[1]]
+    @test maximum(xs) - minimum(xs) < 1.0
+    h.open_group[] = 4; sleep(0.1)
+    xs = [getproperty(h, n).layoutobservables.computedbbox[].origin[1] for n in (:cmap_menu, :centre_box)]
+    @test maximum(xs) - minimum(xs) < 1.0
+    h.open_group[] = 3
 end
 
 inset_rects(h) = [p[1][] for p in h.ax_ts.scene.plots if p isa Makie.Poly && Makie.transformation(p).translation[][3] == 100]   # cursor box, insert box
@@ -953,8 +986,8 @@ end
     perm, lon = E.display_order(lon_grid(); centre = 100.0); @test heat(h)[1] ≈ lon && heat(h)[2] == app.map_obs.z[][perm, :]
     @test app.ax_map.finallimits[].origin[1] ≈ -80 && app.ax_map.finallimits[].widths[1] ≈ 360
     # the box lies in the Map group (hidden with it) and inside the figure
-    @test h.centre_box.blockscene.visible[] == false         # the Selection group is open at the start
-    h.open_group[] = 1; sleep(0.3)
+    @test h.centre_box.blockscene.visible[] == false         # the Locations group is open at the start
+    h.open_group[] = 4; sleep(0.3)
     @test h.centre_box.blockscene.visible[]
     bb = h.centre_box.layoutobservables.computedbbox[]
     @test bb.widths[1] > 50 && bb.origin[1] + bb.widths[1] <= size(app.fig.scene)[1]
@@ -1077,7 +1110,7 @@ end
     h.play_btn.clicks[] += 1; @test h.playing[] && h.play_btn.label[] == "Pause" && startswith(h.activity[][1].message, "Animation resumed at")
     h.play_btn.clicks[] += 1; @test !h.playing[]
     # the controls lie in the Map group, inside the figure
-    h.open_group[] = 1; sleep(0.3)
+    h.open_group[] = 2; sleep(0.3)
     for b in (h.play_btn, h.speed_box)
         @test b.blockscene.visible[]
         bb = b.layoutobservables.computedbbox[]; @test bb.widths[1] > 15 && bb.origin[1] >= 0 && bb.origin[1] + bb.widths[1] <= size(app.fig.scene)[1] && bb.origin[2] >= 0
@@ -1115,7 +1148,7 @@ end
     h.play_btn.clicks[] += 1; @test wait_for(() -> length(seen) >= 4) && h.playing[]
     h.play_btn.clicks[] += 1; off(w)
     @test seen[1:3] == [DAYS[6], DAYS[1], DAYS[2]]
-    h.open_group[] = 1; sleep(0.3); @test h.cycle_toggle.blockscene.visible[]; h.open_group[] = 3
+    h.open_group[] = 2; sleep(0.3); @test h.cycle_toggle.blockscene.visible[]; h.open_group[] = 3
 end
 
 @testset "exports: the polygon as GeoJSON" begin
@@ -1166,7 +1199,7 @@ end
     fail_zarr!(true); day!(h, 4); @test occursin("map shows", h.cursor_text[]) && h.cursor_inset.box[].widths[1] == w0; fail_zarr!(false)   # the long form: the same width
     # the MP4 button is not shown (its code and the export still work: see the MP4 testset)
     @test !h.export_btns.video.blockscene.visible[] && h.export_btns.video.label[] == "Save animation as MP4"
-    h.open_group[] = 5; @test !h.export_btns.video.blockscene.visible[] && h.export_btns.polygon.blockscene.visible[]          # opening the Export group does not bring it back
+    h.open_group[] = 6; @test !h.export_btns.video.blockscene.visible[] && h.export_btns.polygon.blockscene.visible[]          # opening the Export group does not bring it back
     @test colorbuffer(app.fig) isa AbstractMatrix
 end
 
@@ -1197,7 +1230,7 @@ end
     end
     for k in 1:6; h.log_activity!(:info, "Entry $k: " * join(fill("words", 14), " ")); end
     lines = h.activity_lines_obs[]; @test length(lines) > 6 && all(l -> ExplorerCore.text_width(l, ExplorerCore.TEXT_FS) <= ExplorerCore.TEXT_PX, lines)
-    h.open_group[] = 6; @test h.details_win.label.width[] == 258; h.open_group[] = 7; @test h.activity_win.label.width[] == 258             # the window is 258 px wide when its group is open
+    h.open_group[] = 7; @test h.details_win.label.width[] == 258; h.open_group[] = 8; @test h.activity_win.label.width[] == 258             # the window is 258 px wide when its group is open
     @test colorbuffer(app.fig) isa AbstractMatrix
 end
 

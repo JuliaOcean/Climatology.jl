@@ -23,7 +23,7 @@ r.figure
 - [ ] A plain click on the map selects nothing. Ctrl/Cmd + wheel zooms, right-click without moving resets the view.
 - [ ] Date slider: while dragging, the cursor in the series follows; on release the map and contours update. ▲ ▼ step one day.
 - [ ] Map menu: the four quantity names appear; the map title changes with the field, and *Details* names the field, source and date of the map on screen.
-- [ ] Seven groups (Map, Series, Selection, Analysis / overlays, Export, Details, Activity): each opens and closes, opening one closes the others, and the column never reaches below the map row.
+- [ ] Eight groups (Data, Time, Locations, Display, Analysis, Export, Details, Activity): each opens and closes, opening one closes the others, and the column never reaches below the map row.
 - [ ] No mouse events leak through a closed group: with Details or Activity open, the *Location* box, the menus and the buttons of the groups above and below still react, and a closed group's Textbox or Menu does not open when clicked through.
 
 **Map sources and the Zarr end** (local data with the Zarr store; the files usually end a few days after it)
@@ -52,12 +52,12 @@ r.figure
 **Details and Activity** (groups 6 and 7 of the control column; 18-line text windows with ▲ ▼ and a hint; the map, series and selection do not change when they open or close)
 - [ ] *Details* lists, one line per fact: the data source, `OISST_PATH` (which `define_explorer` fills from `data_path`), the Zarr store and the days it covers (or why there is none), the time-series source and range, the running mean, the selected date, the map source, the polygon, the output folder, the file name of the last export, a short series sentence and the provenance; long folders end in `…`. It follows a new location, a polygon edit, the running mean, the Dates range, the date slider (on release) and an export.
 - [ ] ▲ ▼ scroll both windows by 9 lines and stop at the ends; the hint ("N more below", "N above, M below") matches; no text touches the buttons or the next header, also for the longest lines. Scrolling the page or zooming the map is not affected (there is no wheel scrolling in the windows).
-- [ ] Every text box (Centre, Speed, Dates, location, the two contour levels): Enter applies, a click elsewhere applies, Escape cancels, a bad text goes back to the last valid value and the Activity says why. Play is one button: Play, Pause, Resume (check that the labels draw well). Export is two columns with the labels fitting, and all the widgets start at the same x.
+- [ ] Every text box (Central longitude, Speed, Dates, location, the two contour levels): Enter applies, a click elsewhere applies, Escape cancels, a bad text goes back to the last valid value and the Activity says why. Play is one button: Play, Pause, Resume (check that the labels draw well). Export is two columns with the labels fitting, and all the widgets start at the same x.
 - [ ] *Activity* is newest first as `HH:MM info|warn|refused message` with at most three lines per entry. It shows the start-up data source and Zarr coverage, a *Point selected: 154.875°W, 25.125°N* entry for each Accept or typed location (not at start-up and not when the series source is switched), *Polygon closed: N vertices* once on Close and *Polygon reopened or cleared* once on Undo of a closed polygon or Clear of a closed one (nothing for a refused Close, further Undo, or Clear of an open polygon), exports as `saved <file name>`, refusals (past the Zarr end, provided anomaly under Zarr, open polygon, across 0°E, beyond 160°W, a refused output folder), a bad location or Dates text, and source changes. A new entry brings the window back to the top. It stays quiet for mouse moves, slider drags, running-mean and field changes.
 - [ ] After 50 events only the newest remain, all reachable by scrolling; a JLD2 snapshot saved afterwards has no activity in it; the clean dashboard PNG shows no control column, and the default dashboard PNG keeps it.
 
 **Without a Zarr store** (omit `zarr_path`)
-- [ ] The series is the 10°×10° box mean, the *Series* menu has no native option, and *Activity* says why ("Native series unavailable: No native Zarr folder configured …").
+- [ ] The series is the 10°×10° box mean, the *Time series* menu has no native option, and *Activity* says why ("Native series unavailable: No native Zarr folder configured …").
 
 **Without a Makie backend** (fresh session, `using Climatology` only)
 - [ ] `Climatology.OISSTExplorer.build_explorer(; days = 1)` fails with the message that says a Makie backend is needed (not a bare `MethodError`).
