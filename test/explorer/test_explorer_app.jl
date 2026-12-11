@@ -17,7 +17,9 @@ using .AppFixtures
 
 # The handles the tests below read (every `h.<name>`). Pinned by name, so adding a handle to the figure does not break the suite; removing or renaming one does.
 # (It used to be `length(h) == 86`.)
-const HANDLE_NAMES = (:series_ylabel, :ts_height, :ylabel_text, :ylabel_size, :marks_toggle, :anom_color, :sst_color, :poly_color, :cursor_inset, :activity, :anom_level, :anom_level_box, :apply_range!, :ax_sst, :ax_ts, :box_xy, :clamping, :play_btn, :stop_btn, :cycle_toggle, :speed_hint, :speed_box, :speed_go_btn, :playing, :play_speed, :start_play!, :stop_play!, :apply_speed!, :centre, :centre_box, :centre_go_btn, :set_centre!, :apply_centre!, :class_menu, :classify, :controls, :cursor_text, :day_live, :day_slider, :density_two, :details_text, :extremes_on, :go_btn, :group_btns, :last_export, :loc_box, :map_loaded, :map_shown, :map_source, :map_sources, :map_status, :map_used, :mode_menu, :nday, :nday_menu, :notice!, :open_group, :ov, :pdf1, :pdf2, :poly_series_btn, :poly_series_busy, :poly_stat_text, :range_box, :raw_series, :refusal, :req_xy, :sel_variable, :select_at!, :select_epoch, :series_col, :series_desc, :series_insert_obs, :series_kind, :series_menu, :series_mode, :series_pts, :series_shown, :series_source, :series_tag, :series_title, :series_where, :sst_level, :sst_level_box, :sst_pts, :tools, :var_menu, :view_range, :zarr_cov)
+blur!(tb) = (tb.focused[] = true; tb.focused[] = false)          # click in the box, then elsewhere: the box loses the focus
+
+const HANDLE_NAMES = (:series_ylabel, :ts_height, :ylabel_text, :ylabel_size, :marks_toggle, :anom_color, :sst_color, :poly_color, :cursor_inset, :activity, :anom_level, :anom_level_box, :apply_range!, :ax_sst, :ax_ts, :box_xy, :clamping, :play_btn, :cycle_toggle, :speed_hint, :speed_box, :playing, :play_speed, :start_play!, :stop_play!, :apply_speed!, :centre, :centre_box, :set_centre!, :apply_centre!, :class_menu, :classify, :controls, :cursor_text, :day_live, :day_slider, :density_two, :details_text, :extremes_on, :group_btns, :last_export, :loc_box, :map_loaded, :map_shown, :map_source, :map_sources, :map_status, :map_used, :mode_menu, :nday, :nday_menu, :notice!, :open_group, :ov, :pdf1, :pdf2, :poly_series_btn, :poly_series_busy, :poly_stat_text, :range_box, :raw_series, :refusal, :req_xy, :sel_variable, :select_at!, :select_epoch, :series_col, :series_desc, :series_insert_obs, :series_kind, :series_menu, :series_mode, :series_pts, :series_shown, :series_source, :series_tag, :series_title, :series_where, :sst_level, :sst_level_box, :sst_pts, :tools, :var_menu, :view_range, :zarr_cov)
 
 # The geometry in these tests (clicks, polygon vertices, display longitudes such as 150 or 205) was written for the map centred on 20 degE
 # (-160...200). They build with centre = 20 unless a test says otherwise; the default centre (-160) and 180 have their own testsets at the end.
@@ -441,7 +443,7 @@ end
         n = length(h.activity[]); h.loc_box.stored_string[] = txt
         @test startswith(h.map_status[], msg) && n_new(h, n) == 1 && h.activity[][1].severity === :warning && h.series_tag[] == "native_210.125E_30.125N"   # nothing is selected
     end
-    h.loc_box.displayed_string[] = "20, 10"; h.go_btn.clicks[] += 1                              # Go reads what is displayed
+    h.loc_box.displayed_string[] = "20, 10"; blur!(h.loc_box)                                   # leaving the box applies what is displayed
     @test h.series_tag[] == "native_20.125E_10.125N" && newest(h, 1) == ["Point selected: 20°E, 10°N"]
     # Select point: a click only proposes (the ring); the box shows the proposal; Accept selects it
     e0 = h.select_epoch[]; h.tools.pending_xy[] = [Point2f(40.0, 15.0)]
@@ -458,11 +460,43 @@ end
     app = build(); h = app.handles; n0 = length(h.activity[])
     h.anom_level_box.stored_string[] = " 1.5 "; @test h.anom_level[] == 1.5 && n_new(h, n0) == 0
     h.anom_level_box.stored_string[] = "abc"
-    @test h.anom_level[] == 1.5 && startswith(h.map_status[], "Contour level must be a number in °C, or empty / off (got \"abc\").") && n_new(h, n0) == 1   # the old level stays
+    @test h.anom_level[] == 1.5 && startswith(h.map_status[], "Contour level must be a number in °C, or empty / off (got \"abc\"); the level stays 1.5.") && n_new(h, n0) == 1   # the old level stays, and the box goes back to it
+    @test h.anom_level_box.displayed_string[] == "1.5" && h.anom_level_box.stored_string[] == "1.5"
     h.anom_level_box.stored_string[] = "off"; @test h.anom_level[] === nothing
     h.sst_level_box.stored_string[] = "13"; @test h.sst_level[] == 13.0 && h.ov[2].visible[] && all(==(15.0f0), h.ov[2].z[])
     h.sst_level_box.stored_string[] = "NaN"; @test h.sst_level[] == 13.0 && n_new(h, n0) == 2    # not finite: refused like text
     h.sst_level_box.stored_string[] = ""; @test h.sst_level[] === nothing && !h.ov[2].visible[]
+end
+
+@testset "text boxes: Enter or leaving the box commits, Escape cancels, a bad text goes back to the last valid one" begin
+    app = build(); h = app.handles; fig = app.fig
+    boxes = (centre = (h.centre_box, "100", "100"), speed = (h.speed_box, "10, 2", "10, 2"), dates = (h.range_box, "2020-02-01, 2020-02-05", nothing),
+             loc = (h.loc_box, "20, 10", "20, 10"), anom = (h.anom_level_box, "0.5", "0.5"), sst = (h.sst_level_box, "20", "20"))
+    stored(tb) = something(tb.stored_string[], "")
+    for (name, (tb, txt, _)) in pairs(boxes)
+        n0 = length(h.activity[])
+        # leaving the box with a new text commits it (once)
+        tb.focused[] = true; tb.displayed_string[] = txt; @test stored(tb) != txt
+        tb.focused[] = false
+        @test stored(tb) != "" || name === :dates
+        @test length(h.activity[]) >= n0                                                                      # (what each box logs is tested with the box)
+        # leaving without a change does nothing
+        n1 = length(h.activity[]); tb.focused[] = true; tb.focused[] = false; @test length(h.activity[]) == n1
+        # Escape puts the stored text back: nothing is applied
+        before = stored(tb); n2 = length(h.activity[])
+        tb.focused[] = true; tb.displayed_string[] = "7, 7, 7, x"
+        Makie.events(fig).keyboardbutton[] = Makie.KeyEvent(Makie.Keyboard.escape, Makie.Keyboard.press)
+        tb.focused[] = false
+        @test tb.displayed_string[] == before && stored(tb) == before && length(h.activity[]) == n2
+        # a bad text: warning, and the box shows the last valid value again
+        tb.focused[] = true; tb.displayed_string[] = "abc xyz"; tb.focused[] = false
+        @test tb.displayed_string[] == before && stored(tb) == before && h.activity[][1].severity === :warning
+    end
+    @test h.centre[] == 100.0 && h.play_speed[] == (fps = 10.0, step = 2) && h.view_range[] !== nothing && h.anom_level[] == 0.5 && h.sst_level[] == 20.0
+    # Enter (the stored string changes) commits at once, and leaving the box afterwards applies nothing a second time
+    n3 = length(h.activity[]); h.centre_box.focused[] = true
+    h.centre_box.displayed_string[] = "20"; h.centre_box.stored_string[] = "20"; h.centre_box.focused[] = false
+    @test h.centre[] == 20.0 && length(h.activity[]) == n3 + 1
 end
 
 # ---- Exports, the snapshot, Details after them -------------------------------------------------------------------------------------------------
@@ -565,7 +599,7 @@ end
     # while it plays: refused by the button (the day slider is in use)
     h.speed_box.displayed_string[] = "2, 1"; h.speed_box.stored_string[] = "2, 1"; day!(h, 1); sleep(0.4); h.play_btn.clicks[] += 1
     @test wait_for(() -> h.playing[]); n1 = length(h.activity[]); app.export_png.buttons.video.clicks[] += 1
-    @test h.activity[][1].severity === :refusal && occursin("stop the animation first", h.activity[][1].message); h.stop_btn.clicks[] += 1
+    @test h.activity[][1].severity === :refusal && occursin("stop the animation first", h.activity[][1].message); h.play_btn.clicks[] += 1   # Pause
     # the button: Activity gets the file name, Details the last export; and Play is refused while the export runs
     h.speed_box.displayed_string[] = "30, 4"; h.speed_box.stored_string[] = "30, 4"; day!(h, 2); sleep(0.4)
     app.export_png.buttons.video.clicks[] += 1
@@ -874,7 +908,7 @@ lon_grid() = collect(range(0.125, 359.875; length = 1440))
     fl = app.ax_map.finallimits[]; @test fl.origin[1] ≈ 0 && fl.origin[1] + fl.widths[1] ≈ 360
     @test h.req_xy[][1] ≈ 205.375
     # the same centre again does nothing
-    na = length(h.activity[]); typed(h, "180"); h.set_centre!(180.0); h.centre_go_btn.clicks[] += 1; @test length(h.activity[]) == na
+    na = length(h.activity[]); typed(h, "180"); h.set_centre!(180.0); blur!(h.centre_box); @test length(h.activity[]) == na
     # a place that is in a different position in the two frames: the marker moves by 360 degrees, the Location box does not change
     h.set_centre!(20.0); h.select_at!(100.3, 40.2); @test h.req_xy[] == Point2f(100.375, 40.125) && h.loc_box.displayed_string[] == "100.375, 40.125"
     h.set_centre!(-160.0); @test h.req_xy[] == Point2f(-259.625, 40.125) && h.loc_box.displayed_string[] == "100.375, 40.125"
@@ -882,7 +916,7 @@ lon_grid() = collect(range(0.125, 359.875; length = 1440))
     h.set_centre!(0.0); @test h.centre_box.displayed_string[] == "0" && h.centre_box.stored_string[] == "0" && h.centre[] == 0.0 && h.req_xy[] == Point2f(100.375, 40.125)
 end
 
-@testset "the Centre box: type a value, Enter or Go; the same rules as the date range and the location" begin
+@testset "the Centre box: type a value, Enter or leave the box; the same rules as the date range and the location" begin
     E = ExplorerCore
     reset_reads!(); app = build(); h = app.handles                                       # built on 20
     typed(txt) = (h.centre_box.displayed_string[] = txt; h.centre_box.stored_string[] = txt)
@@ -897,12 +931,12 @@ end
     # another way to say the same map: wrapped, and the figure follows the wrapped value
     typed("380"); @test shown() == (20.0, "20", "20")                                   # 380 is 20: no change
     typed("200"); @test shown() == (-160.0, "-160", "-160")
-    # Go applies what is displayed, without Enter: type (displayed only), then click Go
+    # leaving the box applies what is displayed, without Enter: type (displayed only), then click elsewhere
     h.centre_box.displayed_string[] = "180"; @test h.centre[] == -160.0                     # typing alone changes nothing
-    h.centre_go_btn.clicks[] += 1; @test shown() == (180.0, "180", "180")
+    blur!(h.centre_box); @test shown() == (180.0, "180", "180")
     # empty means the default
     typed(""); @test shown() == (-160.0, "-160", "-160")
-    h.centre_box.displayed_string[] = "0"; h.centre_go_btn.clicks[] += 1; h.centre_box.displayed_string[] = ""; h.centre_go_btn.clicks[] += 1; @test h.centre[] == -160.0
+    h.centre_box.displayed_string[] = "0"; blur!(h.centre_box); h.centre_box.displayed_string[] = ""; blur!(h.centre_box); @test h.centre[] == -160.0
     # a bad text changes nothing, says why in the status line and the Activity, and the box goes back to the value in use
     na = length(h.activity[])
     for bad in ("abc", "20 40", "20N", "1e3")
@@ -913,17 +947,17 @@ end
     end
     @test length(h.activity[]) == na + 4                                                  # one warning each, nothing else
     # the same centre again: nothing logged (the date range and the location do not log a repeat either)
-    nb = length(h.activity[]); typed("-160"); h.centre_go_btn.clicks[] += 1; @test length(h.activity[]) == nb
+    nb = length(h.activity[]); typed("-160"); blur!(h.centre_box); @test length(h.activity[]) == nb
     # applying changes what set_centre! changes: the heatmap follows the typed value
     typed("100")
     perm, lon = E.display_order(lon_grid(); centre = 100.0); @test heat(h)[1] ≈ lon && heat(h)[2] == app.map_obs.z[][perm, :]
     @test app.ax_map.finallimits[].origin[1] ≈ -80 && app.ax_map.finallimits[].widths[1] ≈ 360
     # the box lies in the Map group (hidden with it) and inside the figure
-    @test h.centre_box.blockscene.visible[] == false && h.centre_go_btn.blockscene.visible[] == false         # the Selection group is open at the start
+    @test h.centre_box.blockscene.visible[] == false         # the Selection group is open at the start
     h.open_group[] = 1; sleep(0.3)
-    @test h.centre_box.blockscene.visible[] && h.centre_go_btn.blockscene.visible[]
-    bb = h.centre_box.layoutobservables.computedbbox[]; gb = h.centre_go_btn.layoutobservables.computedbbox[]
-    @test bb.widths[1] > 50 && gb.widths[1] > 15 && bb.origin[1] + bb.widths[1] <= gb.origin[1] + 1 && gb.origin[1] + gb.widths[1] <= size(app.fig.scene)[1]
+    @test h.centre_box.blockscene.visible[]
+    bb = h.centre_box.layoutobservables.computedbbox[]
+    @test bb.widths[1] > 50 && bb.origin[1] + bb.widths[1] <= size(app.fig.scene)[1]
     h.open_group[] = 3
 end
 
@@ -974,7 +1008,7 @@ end
     reset_reads!(); app = build(); h = app.handles                       # 9 file days; the fake Zarr store ends on day 6
     ndays = length(h.day_slider.range[])
     speed(txt) = (h.speed_box.displayed_string[] = txt; h.speed_box.stored_string[] = txt)
-    @test ndays == 9 && h.playing[] == false && h.play_btn.label[] == "▶ Play" && h.stop_btn.label[] == "■"
+    @test ndays == 9 && h.playing[] == false && h.play_btn.label[] == "▶ Play" && !hasproperty(h, :stop_btn) && !hasproperty(h, :speed_go_btn) && !hasproperty(h, :centre_go_btn) && !hasproperty(h, :go_btn)
     @test h.speed_box.displayed_string[] == "5, 1" && h.speed_box.stored_string[] == "5, 1" && h.play_speed[] == (fps = 5.0, step = 1)
     @test h.speed_box.placeholder[] == "fps, days/frame"
     @test h.cycle_toggle.active[] == true                                                                            # Cycle is on by default
@@ -983,7 +1017,7 @@ end
     speed("30, 1"); @test h.play_speed[] == (fps = 30.0, step = 1) && h.speed_box.displayed_string[] == "30, 1"
     speed("10"); @test h.play_speed[] == (fps = 10.0, step = 1) && h.speed_box.displayed_string[] == "10, 1"          # the box shows the pair in use
     h.speed_box.displayed_string[] = "20, 2"; @test h.play_speed[] == (fps = 10.0, step = 1)                          # typing alone changes nothing
-    h.speed_go_btn.clicks[] += 1; @test h.play_speed[] == (fps = 20.0, step = 2) && h.speed_box.stored_string[] == "20, 2"
+    blur!(h.speed_box); @test h.play_speed[] == (fps = 20.0, step = 2) && h.speed_box.stored_string[] == "20, 2"
     na = length(h.activity[])
     for bad in ("abc", "0", "99", "5, 0")
         speed(bad)
@@ -1026,22 +1060,25 @@ end
     # Stop in the middle, then Resume where it stopped; the speed applies while it plays
     speed("4, 1"); day!(h, 1); sleep(0.5)
     h.play_btn.clicks[] += 1
-    @test wait_for(() -> h.day_slider.value[] >= 3) && h.playing[] && h.play_btn.label[] == "Playing…"
-    h.stop_btn.clicks[] += 1
+    @test wait_for(() -> h.day_slider.value[] >= 3) && h.playing[] && h.play_btn.label[] == "Pause"
+    h.play_btn.clicks[] += 1                                                                                         # the same button pauses
     @test !h.playing[] && h.play_btn.label[] == "▶ Resume"
     stopped_at = h.day_slider.value[]; sleep(0.6); @test h.day_slider.value[] == stopped_at && 3 <= stopped_at < 9      # it stays where it stopped
-    @test h.activity[][1].message == "Animation stopped at $(DAYS[stopped_at])" && h.activity[][1].severity === :info
-    n1 = length(h.activity[]); h.stop_btn.clicks[] += 1; @test length(h.activity[]) == n1                                 # Stop when not playing: nothing
+    @test h.activity[][1].message == "Animation paused at $(DAYS[stopped_at])" && h.activity[][1].severity === :info
+    n1 = length(h.activity[]); h.stop_play!(); @test length(h.activity[]) == n1                                           # Pause when not playing: nothing
     speed("30, 1"); h.play_btn.clicks[] += 1                                                                          # resume, faster
     @test wait_for(() -> !h.playing[]) && h.day_slider.value[] == 9 && h.activity[][1].message == "Animation finished at $(DAYS[9])"
     @test h.play_btn.label[] == "▶ Play"
-    # a second Play while playing does nothing: one task only
+    # one button: Play, Pause, Resume, Pause; start_play! while playing does nothing (one task only)
     speed("2, 1"); day!(h, 1); sleep(0.5); h.play_btn.clicks[] += 1
-    @test wait_for(() -> h.playing[]); n2 = length(h.activity[]); h.play_btn.clicks[] += 1; h.play_btn.clicks[] += 1
-    @test length(h.activity[]) == n2 && h.playing[]; h.stop_btn.clicks[] += 1; @test !h.playing[]
+    @test wait_for(() -> h.playing[]); n2 = length(h.activity[]); h.start_play!(); h.start_play!()
+    @test length(h.activity[]) == n2 && h.playing[] && h.play_btn.label[] == "Pause"
+    h.play_btn.clicks[] += 1; @test !h.playing[] && h.play_btn.label[] == "▶ Resume" && startswith(h.activity[][1].message, "Animation paused at")
+    h.play_btn.clicks[] += 1; @test h.playing[] && h.play_btn.label[] == "Pause" && startswith(h.activity[][1].message, "Animation resumed at")
+    h.play_btn.clicks[] += 1; @test !h.playing[]
     # the controls lie in the Map group, inside the figure
     h.open_group[] = 1; sleep(0.3)
-    for b in (h.play_btn, h.stop_btn, h.speed_box, h.speed_go_btn)
+    for b in (h.play_btn, h.speed_box)
         @test b.blockscene.visible[]
         bb = b.layoutobservables.computedbbox[]; @test bb.widths[1] > 15 && bb.origin[1] >= 0 && bb.origin[1] + bb.widths[1] <= size(app.fig.scene)[1] && bb.origin[2] >= 0
     end
@@ -1061,13 +1098,13 @@ end
     seen = Date[]; w = on(h.map_shown) do sh; push!(seen, sh.date); end
     h.play_btn.clicks[] += 1
     @test wait_for(() -> length(seen) >= 6) && h.playing[]
-    h.stop_btn.clicks[] += 1; off(w); @test !h.playing[]
+    h.play_btn.clicks[] += 1; off(w); @test !h.playing[]
     @test seen[1:4] == [DAYS[8], DAYS[9], DAYS[1], DAYS[2]]                                                           # 8, 9, then around to 1, 2
     @test any(m -> startswith(m, "Animation cycles back to $(DAYS[1])"), messages(h))
     @test !any(m -> startswith(m, "Animation finished"), messages(h))
     # Play from the last frame with Cycle on starts at once, from the first day
     day!(h, 9); sleep(0.4); seen = Date[]; w = on(h.map_shown) do sh; push!(seen, sh.date); end
-    h.play_btn.clicks[] += 1; @test wait_for(() -> length(seen) >= 3); h.stop_btn.clicks[] += 1; off(w)
+    h.play_btn.clicks[] += 1; @test wait_for(() -> length(seen) >= 3); h.play_btn.clicks[] += 1; off(w)
     @test seen[1] == DAYS[1] || seen[1] == DAYS[2]
     # Cycle off: it stops at the last day
     h.cycle_toggle.active[] = false; day!(h, 7); sleep(0.4); h.play_btn.clicks[] += 1
@@ -1076,7 +1113,7 @@ end
     h.cycle_toggle.active[] = true; h.map_menu.i_selected[] = 1; sleep(0.5); day!(h, 5); sleep(0.4)
     seen = Date[]; w = on(h.map_shown) do sh; push!(seen, sh.date); end
     h.play_btn.clicks[] += 1; @test wait_for(() -> length(seen) >= 4) && h.playing[]
-    h.stop_btn.clicks[] += 1; off(w)
+    h.play_btn.clicks[] += 1; off(w)
     @test seen[1:3] == [DAYS[6], DAYS[1], DAYS[2]]
     h.open_group[] = 1; sleep(0.3); @test h.cycle_toggle.blockscene.visible[]; h.open_group[] = 3
 end

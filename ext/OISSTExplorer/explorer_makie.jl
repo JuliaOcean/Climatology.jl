@@ -7,7 +7,7 @@ using ..Makie
 using ..ExplorerCore   # the rules (modes, polygon); explorer_core.jl must be included before this file
 
 export blocks_of, block_visible, set_block_visible!, with_controls_hidden, save_dashboard, block_rect, save_cropped, save_video,
-       add_contour_overlays!, OverlayFields, update_overlay!, reorder_overlays!, add_selection_tools!, in_container, add_geo_frame!, add_inset_text!, add_scroll_text!, log_polygon_events!
+       add_contour_overlays!, OverlayFields, update_overlay!, reorder_overlays!, add_selection_tools!, in_container, add_geo_frame!, add_inset_text!, add_scroll_text!, log_polygon_events!, commit_on_blur!
 
 # A Label has its own `visible`; every other block only has `blockscene`.
 set_block_visible!(b, v) = b isa Makie.Label ? (b.visible[] = v) : (b.blockscene.visible[] = v)
@@ -187,6 +187,32 @@ function add_inset_text!(ax, text; row = 1, after = nothing, gap = 6, fs = 10, c
     label = Makie.text!(ax.scene, pos; text = shown, fontsize = fs, color = :black, align = (:left, :center), space = :pixel, inspectable = false, visible = vis)
     Makie.translate!(bg, 0, 0, 100); Makie.translate!(label, 0, 0, 101)
     return (box = box, text = text, shown = shown, background = bg, label = label)
+end
+
+# ---- Text boxes: Enter or leaving the box commits -----------------------------------------------------------------
+
+"""
+    commit_on_blur!(fig, tb, apply!)
+
+Makes a `Textbox` commit when it is left. Enter already commits (the `stored_string` listener of the caller); a click elsewhere only defocuses the box and leaves the
+typed text where it is. Here, when the box loses the focus with a `displayed_string` that is not its `stored_string`, `apply!(text)` is called with that text. Escape
+puts the stored text back first, so leaving by Escape cancels. `apply!` is the same function Enter uses; it decides whether the text is valid and writes the box
+back (`displayed_string` and `stored_string` both) to the value in use, so a bad text never stays in the box. After Enter the two strings are equal, so nothing is applied twice.
+"""
+function commit_on_blur!(fig, tb, apply!)
+    Makie.on(Makie.events(fig).keyboardbutton, priority = 80) do ev
+        if tb.focused[] && ev.action == Makie.Keyboard.press && ev.key == Makie.Keyboard.escape
+            tb.displayed_string[] = something(tb.stored_string[], "")
+        end
+        return Makie.Consume(false)
+    end
+    Makie.on(tb.focused) do f
+        f && return nothing
+        d = tb.displayed_string[]
+        (d === nothing || d == something(tb.stored_string[], "")) || apply!(d)
+        return nothing
+    end
+    return tb
 end
 
 # ---- Scrolling text window (the Details and Activity groups) -------------------------------------------------
@@ -376,7 +402,7 @@ Accept calls `on_accept(lon, lat)` and clears the proposal, or writes a hint to 
 nothing is proposed. In polygon mode a click adds a vertex (map = display coordinates, `centre - 180 ... centre + 180` degE, see ExplorerCore's display frame;
 `centre` is a number or an Observable, so the tools follow a map that is re-centred).
 
-Returns `(mode, pending_xy, poly_verts, poly_closed, poly_note)`, all Observables. Reacting to a proposal (for
+Returns `(mode, pending_xy, poly_verts, poly_closed, poly_note, grid)`: the first five are Observables, `grid` is the 3 x 3 grid of the buttons (its column 3 is free for the caller's own controls). Reacting to a proposal (for
 instance showing it in a location box) is up to the caller: listen to `pending_xy`, where empty means "no
 proposal" (also after Accept or when the mode is left).
 """
@@ -404,18 +430,20 @@ function add_selection_tools!(fig, ax, grid; status, on_accept, fs = 10, hgt = 1
     Makie.lines!(ax, poly_path; color = pcolor, linewidth = 2, linestyle = :dash, visible = marks, inspectable = false)
     Makie.scatter!(ax, poly_verts; marker = :rect, color = pcolor, markersize = 7, strokecolor = Makie.lift(halo_color, pcolor), strokewidth = 1, visible = marks, inspectable = false)
     Makie.scatter!(ax, pending_xy; marker = :circle, color = :transparent, strokecolor = :black, strokewidth = 2, markersize = 14, visible = marks, inspectable = false)
-    # Controls
+    # Controls, in one grid of 3 rows and 3 columns (84, 56 and 110 px wide, 18 px high, 260 px in all; the third column is left free for the caller, which puts the
+    # Location box at [1, 3] and the Polygon series button at [2, 3]):   Select point | Accept | (Location)
+    #                                                                     Draw polygon | Close  | (Polygon series)
+    #                                                                     Undo         | Clear  |
     btn(g, label, w) = Makie.Button(g; label = label, fontsize = fs, height = hgt, width = w, padding = (2, 2, 2, 2))
-    row_pt = Makie.GridLayout(grid[1, 1:3]; halign = :left)
-    pt_btn = btn(row_pt[1, 1], "Select point", 84); pt_accept_btn = btn(row_pt[1, 2], "Accept", 46)
-    Makie.colgap!(row_pt, 5)
-    row_poly = Makie.GridLayout(grid[2, 1:3]; halign = :left)
-    poly_btn = btn(row_poly[1, 1], "Draw polygon", 84)
-    poly_close_btn = btn(row_poly[1, 2], "Close", 46); poly_undo_btn = btn(row_poly[1, 3], "Undo", 46)
-    poly_clear_btn = btn(row_poly[1, 4], "Clear", 46)
-    Makie.colgap!(row_poly, 5)
+    tg = Makie.GridLayout(grid[1, 1:3]; halign = :left, tellwidth = false)
+    pt_btn = btn(tg[1, 1], "Select point", 84); pt_accept_btn = btn(tg[1, 2], "Accept", 56)
+    poly_btn = btn(tg[2, 1], "Draw polygon", 84); poly_close_btn = btn(tg[2, 2], "Close", 56)
+    poly_undo_btn = btn(tg[3, 1], "Undo", 84); poly_clear_btn = btn(tg[3, 2], "Clear", 56)
+    for (c, w) in enumerate((84, 56)); Makie.colsize!(tg, c, Makie.Fixed(w)); end    # (column 3 is sized by the caller, when it puts something there)
+    for r in 1:3; Makie.rowsize!(tg, r, Makie.Fixed(hgt)); end
+    Makie.colgap!(tg, 5); Makie.rowgap!(tg, 2)
     note_text = lift((v, c, n, ce) -> ExplorerCore.poly_text(ExplorerCore.PolyState(v, c, n); centre = ce), poly_verts, poly_closed, poly_note, centre_obs)
-    Makie.Label(grid[3, 1:3], note_text; fontsize = 9, halign = :left, justification = :left, tellwidth = false)
+    Makie.Label(grid[2, 1:3], note_text; fontsize = 9, halign = :left, justification = :left, tellwidth = false)
     # Modes: the buttons toggle; the active mode's button reads "Click map…" and is coloured
     on(_ -> (mode[] = ExplorerCore.toggle_mode(mode[], :polygon)), poly_btn.clicks)
     on(_ -> (mode[] = ExplorerCore.toggle_mode(mode[], :point)), pt_btn.clicks)
@@ -454,7 +482,7 @@ function add_selection_tools!(fig, ax, grid; status, on_accept, fs = 10, hgt = 1
         end
         return nothing
     end
-    return (mode = mode, pending_xy = pending_xy, poly_verts = poly_verts, poly_closed = poly_closed, poly_note = poly_note)
+    return (mode = mode, pending_xy = pending_xy, poly_verts = poly_verts, poly_closed = poly_closed, poly_note = poly_note, grid = tg)
 end
 
 end # module
