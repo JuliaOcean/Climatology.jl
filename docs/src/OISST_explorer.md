@@ -78,7 +78,7 @@ Four names, never mixed:
 |:--|:--|
 | Sea-surface temperature | the daily SST |
 | OISST anomaly (provided) | the anomaly variable stored in the OISST file |
-| Monthly-climatology anomaly | SST minus the 1992–2011 monthly climatology (the map field computed here; the *Mon. anom.* contour follows it) |
+| Monthly-climatology anomaly | SST minus the 1992–2011 monthly climatology of that day (the map field computed here; the *Mon. anom.* contour follows it). The monthly values are taken at the middle of each month and interpolated linearly in time, so the map has no jump at the end of a month |
 | Daily-climatology anomaly | SST minus the 1992–2011 calendar-day mean of the same cell or polygon (the series, its density and the marine extremes) |
 
 ### Marine extremes
@@ -102,6 +102,9 @@ Seven groups in a column at the top right. Click a group name to open it; openin
   shown (the Activity says why). The series, the polygon and everything else stay as they are. *How smooth it is* depends on how fast a map is read: the Zarr store is
   chunked for point series (30x30x30), so a full map costs about 0.15 s, and the animation then runs at 5 to 7 frames per second at best whatever the speed asked
   for. A layout made for maps (for instance 120x120x7, about 0.04 s per map) would be smoother; see `notes/performance_ZZarr_layouts.md`.
+- **Marks** switches the selected point, its 10° box and the polygon on the map on or off (also in the saved PNGs). While *Select point* or *Draw polygon* is active the polygon and the proposed point are shown anyway, so you never draw blind.
+  The two contours and the polygon outline take their colours from the colormap (black, white, or a light colour, whichever has the best contrast with the colormap near the contour's level when the map shows the same field, else with the whole colormap); the *longitude* label under the map names the colours in use.
+  The polygon is dashed, over a wider solid line of the opposite light or dark colour.
 - **Series**: what to show (SST, daily anomaly or both), the running mean, the *Dates* range and the series source.
 - **Selection**: *Select point* (click the map, then *Accept*, or type `lon, lat` and press *Go*); *Draw polygon*, *Close*, *Undo*, *Clear*.
   A closed polygon shows the area-weighted mean of the plotted map field inside it. *Polygon series* reads the full record of the native cells inside it.
@@ -141,9 +144,9 @@ Both are inside the control column, so *Save clean dashboard PNG* leaves them ou
 
 ### [Exports](@id OISST-Explorer-exports)
 
-The *Export* group has seven buttons: *Save dashboard as PNG* (the whole figure as displayed, controls included), *Save clean dashboard PNG*
+The *Export* group has six buttons: *Save dashboard as PNG* (the whole figure as displayed, controls included), *Save clean dashboard PNG*
 (the same without the controls; the file name has `_clean`, so the two never overwrite each other), *Save map as PNG*,
-*Save series as PNG*, *Save data snapshot (JLD2)*, *Save animation as MP4* and *Save polygon as GeoJSON*. Everything is written to one output folder, shown in *Details*.
+*Save series as PNG*, *Save data snapshot (JLD2)* and *Save polygon as GeoJSON*. (*Save animation as MP4* is hidden for now: recording through the browser is too slow to be useful. It is described below, and the code is still there.) Everything is written to one output folder, shown in *Details*.
 With `define_explorer` it is `joinpath(output_dir, "exports")`, and *Details* gives `define_explorer` as the reason it was chosen.
 
 The folder is checked before anything is created. It is refused, with a message in the status line and an entry in *Activity*, if it is, lies inside, or contains

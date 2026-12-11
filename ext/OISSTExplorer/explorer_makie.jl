@@ -168,10 +168,10 @@ it in place and follows the axis size, so nothing is rebuilt. `row` is the line:
 text changes (an empty text there takes no room). The box is `char_w` pixels per character plus 12; the glyphs are not measured (the estimate is conservative, and
 the same under every backend). The text is clipped to the room the axis leaves: at most `(axis width - box left edge - margin - 12) / char_w` characters, the longer
 ones cut in the middle with `…` (`ExplorerCore.clip_path`: a third of the budget from the start, the rest from the end), so a box never passes the right edge of the
-axis, whatever the text or the axis width. `shown` is the Observable of what is drawn (`text` itself when it fits). With `empty_hides` an empty text hides the box.
+axis, whatever the text or the axis width. `shown` is the Observable of what is drawn (`text` itself when it fits). With `empty_hides` an empty text hides the box. `min_chars` keeps the box at least that wide, so a box whose text changes length does not move the boxes after it.
 Used for the "Cursor:" readout and the series insert of the notebook.
 """
-function add_inset_text!(ax, text; row = 1, after = nothing, gap = 6, fs = 10, char_w = 6.0, empty_hides = true, margin = 8)
+function add_inset_text!(ax, text; row = 1, after = nothing, gap = 6, fs = 10, char_w = 6.0, empty_hides = true, margin = 8, min_chars = 0)
     x0 = after === nothing ? Observable(8.0f0) :
          lift((b, t) -> isempty(t) ? b.origin[1] : b.origin[1] + b.widths[1] + Float32(gap), after.box, after.text)
     shown = lift(text, ax.scene.viewport, x0) do t, vp, x
@@ -179,7 +179,7 @@ function add_inset_text!(ax, text; row = 1, after = nothing, gap = 6, fs = 10, c
         length(t) <= max(budget, 1) ? t : ExplorerCore.clip_path(t, max(budget, 1))
     end
     box = lift(shown, ax.scene.viewport, x0) do t, vp, x
-        w = Float32(char_w) * length(t) + 12; Rect2f(x, vp.widths[2] - 6 - 20 * row, w, 18)
+        w = Float32(char_w) * max(length(t), min_chars) + 12; Rect2f(x, vp.widths[2] - 6 - 20 * row, w, 18)
     end
     pos = lift(r -> Point2f(r.origin[1] + 6, r.origin[2] + 9), box)
     vis = empty_hides ? lift(!isempty, text) : Observable(true)
@@ -267,9 +267,10 @@ end
 """
     add_contour_overlays!(ax, lon, lat, specs) -> Vector
 
-One fixed-colour contour plot per `(kind, color)` in `specs`, drawn on `ax` over the grid `lon` x `lat` (`lon` may be an Observable: the
-columns then follow it when the map is re-centred, see `reorder_overlays!`). Each
-overlay is a NamedTuple `(kind, z, levels, visible)` of Observables. The data starts as an all-NaN grid and the plot
+One contour plot per `(kind, color)` in `specs`, drawn on `ax` over the grid `lon` x `lat` (`lon` may be an Observable: the
+columns then follow it when the map is re-centred, see `reorder_overlays!`). `color` is a colour or an Observable of one (the app changes it with
+the colormap, see `ExplorerCore.pick_mark_color`); the halo follows it. Each
+overlay is a NamedTuple `(kind, z, levels, visible, color)` of Observables. The data starts as an all-NaN grid and the plot
 starts hidden; both change only through `update_overlay!`.
 
 Each line has a wider, translucent halo of the opposite colour (`halo_color`) drawn under it, so it stays readable on a
@@ -277,11 +278,13 @@ dark and on a light part of any colormap (a plain black or white line disappears
 """
 function add_contour_overlays!(ax, lon, lat, specs)
     return map(specs) do (kind, col)
+        color = col isa Makie.Observable ? col : Observable{Any}(col)
         o = (kind = kind, z = Observable(fill(NaN32, length(Makie.to_value(lon)), length(lat))), levels = Observable([0.0f0]),
-             visible = Observable(false))
-        Makie.contour!(ax, lon, lat, o.z; levels = o.levels, color = (halo_color(col), 0.55), linewidth = 3.5, visible = o.visible,
+             visible = Observable(false), color = color)
+        halo = Makie.lift(c -> (halo_color(c), 0.55), color)
+        Makie.contour!(ax, lon, lat, o.z; levels = o.levels, color = halo, linewidth = 3.5, visible = o.visible,
                        inspectable = false)
-        Makie.contour!(ax, lon, lat, o.z; levels = o.levels, color = col, linewidth = 1.5, visible = o.visible, inspectable = false)
+        Makie.contour!(ax, lon, lat, o.z; levels = o.levels, color = color, linewidth = 1.5, visible = o.visible, inspectable = false)
         o
     end
 end
@@ -376,7 +379,7 @@ Returns `(mode, pending_xy, poly_verts, poly_closed, poly_note)`, all Observable
 instance showing it in a location box) is up to the caller: listen to `pending_xy`, where empty means "no
 proposal" (also after Accept or when the mode is left).
 """
-function add_selection_tools!(fig, ax, grid; status, on_accept, fs = 10, hgt = 18, centre = ExplorerCore.FRAME_CENTRE)
+function add_selection_tools!(fig, ax, grid; status, on_accept, fs = 10, hgt = 18, centre = ExplorerCore.FRAME_CENTRE, show = Observable(true), color = POLY_COLOR)
     centre_obs = centre isa Makie.Observable ? centre : Observable(Float64(centre))   # the centre of the map: a number, or an Observable that can change
     mode = Observable(:none)
     pending_xy = Observable(Point2f[])
@@ -391,9 +394,15 @@ function add_selection_tools!(fig, ax, grid; status, on_accept, fs = 10, hgt = 1
     poly_path = lift(poly_verts, poly_closed) do v, c
         c && length(v) >= 3 ? vcat(v, v[1:1]) : copy(v)
     end
-    Makie.lines!(ax, poly_path; color = POLY_COLOR, linewidth = 2)
-    Makie.scatter!(ax, poly_verts; marker = :rect, color = POLY_COLOR, markersize = 7, strokecolor = :black, strokewidth = 1)
-    Makie.scatter!(ax, pending_xy; marker = :circle, color = :transparent, strokecolor = :black, strokewidth = 2, markersize = 14)
+    # The outline is dashed, in `color` (a colour or an Observable of one: the app picks it from the colormap), over a wider solid halo of the opposite
+    # light or dark colour, so it reads on every part of the map. The marks follow `show` (an Observable{Bool}), except while a drawing mode is
+    # on: the polygon and the proposed point are then always shown, so nobody draws blind.
+    pcolor = color isa Makie.Observable ? color : Observable{Any}(color)
+    marks = Makie.lift((sh, m) -> sh || m !== :none, show, mode)
+    Makie.lines!(ax, poly_path; color = Makie.lift(c -> (halo_color(c), 0.7), pcolor), linewidth = 4.5, visible = marks, inspectable = false)
+    Makie.lines!(ax, poly_path; color = pcolor, linewidth = 2, linestyle = :dash, visible = marks, inspectable = false)
+    Makie.scatter!(ax, poly_verts; marker = :rect, color = pcolor, markersize = 7, strokecolor = Makie.lift(halo_color, pcolor), strokewidth = 1, visible = marks, inspectable = false)
+    Makie.scatter!(ax, pending_xy; marker = :circle, color = :transparent, strokecolor = :black, strokewidth = 2, markersize = 14, visible = marks, inspectable = false)
     # Controls
     btn(g, label, w) = Makie.Button(g; label = label, fontsize = fs, height = hgt, width = w, padding = (2, 2, 2, 2))
     row_pt = Makie.GridLayout(grid[1, 1:3]; halign = :left)

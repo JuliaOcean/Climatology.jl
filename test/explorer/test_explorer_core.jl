@@ -215,6 +215,50 @@ end
     @test polygon_geojson_name([]) == "oisst_polygon.geojson"
 end
 
+@testset "year_ticks: a tick every 1, 2 or 5 years" begin
+    v, l = year_ticks(1982.0, 2026.0); @test v == collect(1985.0:5:2025.0) && l[1] == "1985" && l[end] == "2025"             # the full record: 5 years apart, never more
+    v, _ = year_ticks(1982.0, 2026.0); @test all(x -> x % 5 == 0, v) && maximum(diff(v)) == 5
+    v, _ = year_ticks(2000.0, 2010.0); @test v == collect(2000.0:1:2010.0) && length(v) <= 12
+    v, _ = year_ticks(1995.0, 2020.0); @test v == collect(1995.0:5:2020.0) || maximum(diff(v)) <= 5                           # never wider than 5
+    v, _ = year_ticks(2000.0, 2020.0); @test v == collect(2000.0:2:2020.0)
+    v, l = year_ticks(2020.0, 2021.5); @test v == collect(2020.0:0.25:2021.5) && l[2] == "2020.25" && l[1] == "2020"           # a short view: quarters
+    v, _ = year_ticks(1992.0, 1992.9); @test all(x -> 1992 <= x <= 1992.9, v) && !isempty(v)
+    for (a, b) in ((1982.0, 2026.9), (2024.3, 2026.1), (1990.0, 1991.0), (1950.0, 2050.0)); v, _ = year_ticks(a, b); @test length(v) <= 21 && issorted(v) && all(x -> a - 1e-9 <= x <= b + 1e-9, v); end
+end
+
+@testset "mark colours: contrast with the colormap" begin
+    @test relative_luminance(0, 0, 0) == 0 && isapprox(relative_luminance(1, 1, 1), 1; atol = 1e-12) && isapprox(relative_luminance(1, 0, 0), 0.2126; atol = 1e-12)
+    @test isapprox(contrast_ratio(0.0, 1.0), 21; atol = 1e-9) && contrast_ratio(0.3, 0.3) == 1 && contrast_ratio(1.0, 0.0) == contrast_ratio(0.0, 1.0)
+    @test all(c -> 0 <= c[2] <= 1, MARK_CANDIDATES) && first.(MARK_CANDIDATES) == (:black, :white, :yellow, :cyan, :magenta)
+    # a dark background wants a light mark, a light one a dark mark; empty: the first
+    @test pick_mark_color(fill(0.01, 10)) in (:white, :yellow) && pick_mark_color(fill(0.9, 10)) in (:black, :magenta)
+    @test pick_mark_color(fill(0.0, 5)) == :white && pick_mark_color(fill(1.0, 5)) == :black && pick_mark_color(Float64[]) == :black
+    @test pick_mark_color(fill(0.0, 5); exclude = (:white,)) == :yellow && pick_mark_color(fill(0.0, 5); exclude = first.(MARK_CANDIDATES)) == :white   # exclusion, and the whole list when it leaves nothing
+    # a background that is mostly dark gets a light mark, and one that is mostly light a dark mark (the low quantile of the contrasts decides)
+    @test pick_mark_color(vcat(fill(0.0, 90), fill(1.0, 10))) == :white && pick_mark_color(vcat(fill(0.0, 10), fill(1.0, 90))) == :black
+    # half and half: the winner has the best worst-case contrast of all the candidates
+    mixed = vcat(fill(0.0, 50), fill(1.0, 50)); c = pick_mark_color(mixed)
+    worst(name) = (l = MARK_CANDIDATES[findfirst(x -> x[1] == name, MARK_CANDIDATES)][2]; minimum(contrast_ratio(l, b) for b in mixed))
+    @test worst(c) == maximum(worst(x[1]) for x in MARK_CANDIDATES)
+    # the part of the colormap near a level
+    lums = collect(range(0.0, 1.0; length = 101))
+    @test colormap_background(lums, (-4.0, 4.0), nothing) == lums && colormap_background(lums, (-4.0, 4.0), 9.0) == lums && colormap_background(lums, (-4.0, 4.0), NaN) == lums
+    near = colormap_background(lums, (-4.0, 4.0), 0.0); @test all(x -> 0.35 - 1e-9 <= x <= 0.65 + 1e-9, near) && length(near) >= 29           # level 0 is the middle: 50% ± 15% of the colormap
+    low = colormap_background(lums, (-4.0, 4.0), -4.0); high = colormap_background(lums, (-4.0, 4.0), 4.0)
+    @test minimum(low) == 0.0 && maximum(low) <= 0.15 + 1e-9 && maximum(high) == 1.0 && minimum(high) >= 0.85 - 1e-9                       # at the ends: one side only
+    @test colormap_background([0.5], (0.0, 1.0), 0.5) == [0.5]
+    # mark_colors: dark colormap -> light marks; the SST contour differs from the anomaly contour; the polygon is judged on the whole map
+    dark = fill(0.02, 64); light = fill(0.9, 64)
+    mc = mark_colors(dark, (-4.0, 4.0)); @test mc.anom in (:white, :yellow, :cyan) && mc.sst != mc.anom && mc.polygon == pick_mark_color(dark)
+    mc2 = mark_colors(light, (-1.0, 31.0); sst_level = 15.0, sst_same = true); @test mc2.anom == :black && mc2.sst != mc2.anom && mc2.polygon == :black
+    # the choice of the anomaly contour does not depend on the SST one; a colour does not change when the other contour is switched on
+    a1 = mark_colors(dark, (-4.0, 4.0)).anom; a2 = mark_colors(dark, (-4.0, 4.0); sst_level = 3.0, sst_same = true).anom; @test a1 == a2
+    # near its level a contour lies on part of the colormap only: a dark-then-light colormap, a level in the dark part
+    ramp = collect(range(0.0, 1.0; length = 101)); @test mark_colors(ramp, (0.0, 1.0); anom_level = 0.05, anom_same = true).anom in (:white, :yellow, :cyan)
+    @test mark_colors(ramp, (0.0, 1.0); anom_level = 0.95, anom_same = true).anom in (:black, :magenta)
+    @test mark_colors(ramp, (0.0, 1.0); anom_level = 0.05, anom_same = false).anom == mark_colors(ramp, (0.0, 1.0)).anom                        # a different field on the map: the whole colormap
+end
+
 @testset "png export helpers" begin
     # rect = (x0, y0, x1, y1), origin at the bottom left; image row 1 is the top
     r, c = crop_ranges((0, 0, 100, 50), (100, 50), (50, 100)); @test r == 1:50 && c == 1:100          # the whole figure
