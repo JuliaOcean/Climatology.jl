@@ -153,7 +153,7 @@ end
     @test length(magenta) == 2                                                          # the dashed line and the vertices; under the line, a wider halo of the opposite colour
     ln = only(filter(p -> p isa Makie.Lines, magenta)); @test length(ln[1][]) == 4; @test ln[1][][1] == ln[1][][end]   # closed path
     @test ln.linestyle[] !== nothing && ln.visible[]                                  # dashed
-    halo = filter(p -> p isa Makie.Lines && p.linewidth[] > ln.linewidth[] && p[1][] == ln[1][] && p.linestyle[] === nothing, ax.scene.plots); @test length(halo) == 1 && Makie.to_color(only(halo).color[]) == Makie.to_color((:black, 0.7))
+    halo = filter(p -> p isa Makie.Lines && p.linewidth[] > ln.linewidth[] && p[1][] == ln[1][] && p.linestyle[] === nothing, ax.scene.plots); @test length(halo) == 1 && Makie.to_color(only(halo).color[]) == Makie.to_color((:white, 0.7))   # magenta is a dark colour (luminance 0.41), so the halo is white; a light colour gets black
     click(btn("Clear")); click(btn("Click map…"))
     @test isempty(verts()) && tools.mode[] === :none
 end
