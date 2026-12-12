@@ -13,6 +13,7 @@
 #   app      the whole figure (build_explorer) with fake data, and define_explorer on small synthetic files, headless  needs: CairoMakie, Climatology, NCDatasets (a first build takes about 20 s)
 # Exit status: 0 when nothing failed (skips are listed), 1 otherwise. Set EXPLORER_TESTS_STRICT=true to count a skip as a failure (CI).
 #
+# The check against the real data and store is a separate script, test/explorer/check_real_data.jl (not a tier: it needs OISST_PATH and OISST_ZARR_OUT, and is read only).
 # Only synthetic tests live here: no data and no network. The one data-dependent testset (the real Zarr store) is skipped without ENV["OISST_ZARR_OUT"].
 
 const HERE = @__DIR__

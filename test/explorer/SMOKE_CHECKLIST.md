@@ -3,6 +3,8 @@
 Run by hand before a release, with local data and a Zarr store, in a Julia session with WGLMakie. The automated tests (`test/explorer/run_tests.jl`, tiers `core adapter native makie cairo app`)
 use synthetic data and do not cover a browser: mouse events, pixel widths and what WGLMakie renders are only checked here. Tick each line; note the date, the Climatology.jl version and the browser.
 
+**Scripted part.** `test/explorer/check_real_data.jl` checks, headless and read only, with the real data and store, what can be checked without a person: the eight groups and seven export buttons, the start state (last Zarr day, native series, Activity), a native series at a real location, the output guard on the data folders, the PNG and JLD2 exports (clean and plain dashboards differ, the layout is restored), `explorer_stats`, the render, and that the data folder and the store are unchanged. Run it first (command in its header; about 40 s, CairoMakie). It does **not** cover mouse events, wheel zoom, pixel layout in a browser, polygons, the GeoJSON and MP4 exports, the date slider, Play, or contours: those are the items below.
+
 Adapted from the checklist of the notebook version (last edited 2026-12-08). The items were carried over; they were **not** re-checked against the code when this file was restored.
 
 **Setup**
