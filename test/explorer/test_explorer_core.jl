@@ -343,7 +343,7 @@ end
     @test startswith(lines[1], "Data source: local OISST files (read only)")
     @test any(l -> startswith(l, "OISST_PATH: set, /data/OISST (read only)"), lines) && !occursin("in use:", t)   # the same folder is not repeated
     @test any(==("Native Zarr store: /data/zarr (read only); covers 1982-01-01 to 2026-12-04"), lines)
-    @test any(l -> startswith(l, "Map source: Zarr store (") && occursin("Zarr SST minus the monthly climatology file", l) && occursin("provided anomaly is NetCDF only", l), lines)
+    @test any(l -> startswith(l, "Map: Zarr store (") && occursin("Zarr SST minus the monthly climatology file", l) && occursin("provided anomaly is NetCDF only", l), lines)
     @test any(==("Time series: native 0.25° cell; 2020-01-01 to 2021-06-30"), lines)
     @test any(==("Running mean: 7 days"), lines)
     @test any(==("Map date: 2026-12-03, " * quantity_name("anom_recompute")), lines)
@@ -355,9 +355,9 @@ end
     @test occursin("Data source: none", e) && occursin("OISST_PATH: not set", e) && occursin("Native Zarr store: not available", e)
     @test occursin("Time series: none yet; full record", e) && occursin("Running mean: off", e) && occursin("Map date: no map yet", e)
     @test occursin("Polygon: none", e) && occursin("Last export: none yet", e) && !occursin("Series:", e) && !occursin("Provenance:", e)
-    @test !occursin("Map source:", e) && !occursin("covers", e)                          # no map and no store: neither line
+    @test !occursin("Map:", e) && !occursin("covers", e)                          # no map and no store: neither line
     f = details_text(; map_source = "NetCDF files", zarr_dir = "/data/zarr", zarr_coverage = (Date(2020, 1, 1), Date(2020, 2, 2)))
-    @test occursin("\nMap source: NetCDF files\n", f) && !occursin("monthly climatology file", f) && occursin("covers 2020-01-01 to 2020-02-02", f)
+    @test occursin("\nMap: NetCDF files\n", f) && !occursin("monthly climatology file", f) && occursin("covers 2020-01-01 to 2020-02-02", f)
     d = details_text(; mode = "demo", oisst_path_env = "/tmp/OISST_PATH", input_path = "/tmp/demo", polygon_vertices = 1)
     @test occursin("temporary demo files", d) && occursin("in use: /tmp/demo", d) && occursin("Polygon: open, 1 vertex", d) && !occursin("1 vertices", d)
     r = details_text(; output_dir = "/data/OISST", output_note = "refused: it is a data folder")

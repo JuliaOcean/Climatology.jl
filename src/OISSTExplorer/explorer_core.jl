@@ -1254,7 +1254,7 @@ function details_text(; mode = "", oisst_path_env = "", input_path = "", zarr_di
     push!(L, "Running mean: " * (nday > 1 ? "$nday days" : "off (daily values)"))
     push!(L, "Map date: " * (map_date === nothing ? "no map yet" : string(map_date)) *
              (isempty(map_variable) ? "" : ", " * quantity_name(map_variable)))
-    isempty(map_source) || push!(L, "Map source: " * map_source *
+    isempty(map_source) || push!(L, "Map: " * map_source *
              (map_source == "Zarr store" ? " (monthly-climatology anomaly = Zarr SST minus the monthly climatology file; the provided anomaly is NetCDF only)" : ""))
     push!(L, "Polygon: " * (polygon_vertices == 0 ? "none" : (polygon_closed ? "closed" : "open") * ", $polygon_vertices " *
              (polygon_vertices == 1 ? "vertex" : "vertices")))

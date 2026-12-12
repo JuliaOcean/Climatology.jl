@@ -251,7 +251,7 @@ The reader only knows this layout (`sst_30x30x30.zarr`); the other layouts are n
   order breaks there (the polygon mean on the map works across 0°E); with `centre = 180` the edge is Greenwich and no polygon is split.
 - The polygon series and the single-cell series need a native Zarr store: see [Making a native Zarr store](@ref OISST-Explorer-zarr-store). A store is not updated in place: to add days, write a new one.
 - The static docs page is a snapshot (see above).
-- The *Activity* log is in the order things were written: when a source switch causes a clamp or a warning, the line *Map source: …* appears below (older than) that warning, although it caused it.
+- The *Activity* log is in the order things were written: when a source switch causes a clamp or a warning, the line *Map: …* appears below (older than) that warning, although it caused it.
 - After a failed read (a day or field the data cannot serve), asking for the same day again does not retry: move to another day, or change the field or the map source, and then come back.
 
 ## Tests
