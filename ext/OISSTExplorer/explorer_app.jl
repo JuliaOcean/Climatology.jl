@@ -959,6 +959,9 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     rowgap!(fig.layout, 2, 4)   # between the plots and the status line (the last row); the bottom row takes the height the old provenance line and Details/Activity buttons had
     out_check = explorer_core.validate_output_dir(output_request.dir; protected = protected_dirs)
     out_check.ok || log_activity!(:refusal, "Output folder refused: " * explorer_core.clip_paths_in(out_check.message, 40) * ". Nothing will be written.")
+    # Details wraps its text to the window width (`wrap_px` cuts a word that is too wide), so a folder is shown whole, over as many lines as it needs. Activity and the
+    # status line stay short: their paths are clipped in the middle at 40 characters.
+    DETAILS_PATH_CHARS = 200
     function update_details!(_...)
         sh = map_shown[]
         details_text[] = explorer_core.details_text(; mode = string(oisst_source.mode), oisst_path_env = get(env, "OISST_PATH", ""),
@@ -969,7 +972,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
             polygon_closed = tools.poly_closed[], series = series_desc[],
             output_dir = out_check.ok ? out_check.dir : output_request.dir,
             output_note = out_check.ok ? output_request.chosen_by : "refused: " * out_check.message,
-            last_export = last_export[], provenance = provenance[])
+            last_export = last_export[], provenance = provenance[], path_chars = DETAILS_PATH_CHARS)
         return nothing
     end
     onany(update_details!, map_shown, series_shown, map_used, nday, view_range, tools.poly_verts, tools.poly_closed, series_desc, last_export, provenance)

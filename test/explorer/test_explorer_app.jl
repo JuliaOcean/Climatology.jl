@@ -568,9 +568,9 @@ end
     @test wait_for(() -> h.last_export[] != "")
     name = basename(h.last_export[])
     @test name == app.export_png.data_name() && isfile(h.last_export[]) && h.map_status[] == "Saved " * name
-    shown = ExplorerCore.clip_path(name, 40)                                                    # a long file name is cut in the middle (40 characters) in Activity and in Details
+    shown = ExplorerCore.clip_path(name, 40)                                                    # a long file name is cut in the middle (40 characters) in Activity; Details shows it whole
     @test length(name) > 40 && shown != name && length(shown) == 40
-    @test h.activity[][1].message == "saved " * shown && h.activity[][1].severity === :info && details_line(h, "Last export") == "Last export: " * shown
+    @test h.activity[][1].message == "saved " * shown && h.activity[][1].severity === :info && details_line(h, "Last export") == "Last export: " * name
     @test !occursin(dirname(h.last_export[]), h.activity[][1].message) && !occursin(dirname(h.last_export[]), details_line(h, "Last export"))   # the folder is in Details' Output line only
     # a refused folder through the button: a refusal entry and the status line, and no last export
     kw = app_kwargs(); app2 = build_explorer(; kw..., output_request = (dir = "/fake/data/exports", chosen_by = "test"), jld2 = JLD2); h2 = app2.handles
@@ -1230,6 +1230,12 @@ end
         L = ExplorerCore.wrap_px(t, ExplorerCore.TEXT_PX, ExplorerCore.TEXT_FS)
         @test all(l -> ExplorerCore.text_width(l, ExplorerCore.TEXT_FS) <= ExplorerCore.TEXT_PX, L)
     end
+    # a long output folder is shown whole in Details (no "…"), over several lines none wider than the window; Activity still clips a path (40 characters)
+    deep = joinpath(mktempdir(), "a_long_folder_name_" * "x" ^ 20, "and_another_long_one_" * "y" ^ 20)
+    hd = build_explorer(; app_kwargs()..., output_request = (dir = deep, chosen_by = "test"), jld2 = Climatology.JLD2).handles
+    outline = details_line(hd, "Output folder"); @test !occursin("…", outline) && occursin(joinpath("a_long_folder_name_" * "x" ^ 20, "and_another_long_one_" * "y" ^ 20), outline)
+    Lo = ExplorerCore.wrap_px(hd.details_text[], ExplorerCore.TEXT_PX, ExplorerCore.TEXT_FS)
+    @test !any(l -> occursin("…", l), Lo) && all(l -> ExplorerCore.text_width(l, ExplorerCore.TEXT_FS) <= ExplorerCore.TEXT_PX, Lo) && length(Lo) > length(split(hd.details_text[], "\n"))
     for k in 1:6; h.log_activity!(:info, "Entry $k: " * join(fill("words", 14), " ")); end
     lines = h.activity_lines_obs[]; @test length(lines) > 6 && all(l -> ExplorerCore.text_width(l, ExplorerCore.TEXT_FS) <= ExplorerCore.TEXT_PX, lines)
     h.open_group[] = 7; @test h.details_win.label.width[] == 258; h.open_group[] = 8; @test h.activity_win.label.width[] == 258             # the window is 258 px wide when its group is open

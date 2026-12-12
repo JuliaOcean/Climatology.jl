@@ -132,7 +132,7 @@ If the store is shorter than the files, *Activity* says at the start how many ne
 ### [Details and Activity](@id OISST-Explorer-details)
 
 The last two groups of the control column are text windows of 18 lines. The ▲ ▼ buttons scroll them by half a window, and the hint next to them says how many lines are hidden above or below.
-Long folder names are shortened in the middle with `…`. Opening one closes the others, and the figure keeps its size.
+*Details* shows whole folder names, over as many lines as they need; *Activity* and the status line shorten a long folder name in the middle with `…`. Opening one closes the others, and the figure keeps its size.
 
 - **Details**: the current settings and provenance, one fact per line: the data source mode, the data folder (listed as `OISST_PATH`, read only), the native Zarr store
   (its folder, read only, the days it covers, or why there is none), the time-series source and date range, the running mean, the selected date and field, the map source,
