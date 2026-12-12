@@ -617,6 +617,7 @@ end
     day!(h, 3); @test details_line(h, "Map date") == "Map date: 2020-01-30, Monthly-climatology anomaly"
     day!(h, 7); @test details_line(h, "Map date") == "Map date: 2020-02-02, Monthly-climatology anomaly"                    # the map on screen, not the slider's request
     h.var_menu.i_selected[] = 3; @test details_line(h, "Map date") == "Map date: 2020-02-02, Sea-surface temperature"
+    @test details_line(h, "Map:") == "Map: Zarr store"                                           # plain SST: no explanation of the monthly anomaly
     h.map_source[] = :files; @test occursin("Map: NetCDF files", h.details_text[]) && !occursin("provided anomaly is NetCDF only", h.details_text[])
     h.series_menu.i_selected[] = 2; @test details_line(h, "Time series") == "Time series: 10° box mean; full record" && occursin("Series: Daily-climatology anomaly, 10.0°×10.0° box mean", h.details_text[])   # the Field menu is the map; the series display is the Shows menu
     @test occursin("Provenance: Data: local OISST files (read only)", h.details_text[]) && occursin("Reference period 1992–2011", h.details_text[]) && occursin("Map centred on 20°E, edge at 160°W", h.details_text[])

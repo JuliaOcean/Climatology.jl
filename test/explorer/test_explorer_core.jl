@@ -350,6 +350,10 @@ end
     @test any(==("Polygon: closed, 4 vertices"), lines)
     @test any(==("Output folder: /out/x (default)"), lines) && any(==("Last export: oisst_map.png"), lines)   # the file name only
     @test any(startswith("Series: "), lines) && any(startswith("Provenance: "), lines)
+    for v in ("sst", "anom")        # the explanation belongs to the monthly anomaly only: any other field under Zarr gets the plain line
+        g = split(details_text(; map_source = "Zarr store", map_variable = v, map_date = Date(2026, 12, 3)), "\n")
+        @test "Map: Zarr store" in g && !any(l -> occursin("monthly climatology file", l) || occursin("NetCDF only", l), g)
+    end
 
     e = details_text()                                  # nothing known yet: every line still says something sensible
     @test occursin("Data source: none", e) && occursin("OISST_PATH: not set", e) && occursin("Native Zarr store: not available", e)
