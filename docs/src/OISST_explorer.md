@@ -132,7 +132,7 @@ If the store is shorter than the files, *Activity* says at the start how many ne
 ### [Details and Activity](@id OISST-Explorer-details)
 
 The last two groups of the control column are text windows of 18 lines. The ▲ ▼ buttons scroll them by half a window, and the hint next to them says how many lines are hidden above or below.
-Long folder names are shortened in the middle with `…`. Opening one closes the others, and the figure keeps its size.
+*Details* shows whole folder names, over as many lines as they need; *Activity* and the status line shorten a long folder name in the middle with `…`. Opening one closes the others, and the figure keeps its size.
 
 - **Details**: the current settings and provenance, one fact per line: the data source mode, the data folder (listed as `OISST_PATH`, read only), the native Zarr store
   (its folder, read only, the days it covers, or why there is none), the time-series source and date range, the running mean, the selected date and field, the map source,
@@ -251,7 +251,7 @@ The reader only knows this layout (`sst_30x30x30.zarr`); the other layouts are n
   order breaks there (the polygon mean on the map works across 0°E); with `centre = 180` the edge is Greenwich and no polygon is split.
 - The polygon series and the single-cell series need a native Zarr store: see [Making a native Zarr store](@ref OISST-Explorer-zarr-store). A store is not updated in place: to add days, write a new one.
 - The static docs page is a snapshot (see above).
-- The *Activity* log is in the order things were written: when a source switch causes a clamp or a warning, the line *Map source: …* appears below (older than) that warning, although it caused it.
+- The *Activity* log is in the order things were written: when a source switch causes a clamp or a warning, the line *Map: …* appears below (older than) that warning, although it caused it.
 - After a failed read (a day or field the data cannot serve), asking for the same day again does not retry: move to another day, or change the field or the map source, and then come back.
 
 ## Tests

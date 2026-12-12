@@ -183,6 +183,31 @@ end
     o[] = Point2f[];                                      @test colorbuffer(fig) isa AbstractMatrix
 end
 
+@testset "reorder_overlays!: re-centring reorders every overlay's field, keeps its key and drops the cache" begin
+    fig = Figure(size = (300, 200)); ax = Axis(fig[1, 1])
+    lon = collect(range(0.5, 9.5; length = 10)); lat = collect(range(0.5, 4.5; length = 5))
+    ov = add_contour_overlays!(ax, lon, lat, ((:a, :black), (:b, :white)))
+    of = OverlayFields((:a, :b); maxfields = 8)
+    calls = Tuple[]
+    fetch(kind, key) = (push!(calls, (kind, key)); Float32.(reshape(1:50, 10, 5)) .+ (kind === :a ? 0f0 : 100f0))     # row i (a longitude) is recognisable
+    info = Observable("")
+    update_overlay!(of, ov[1], 20.0, info, 1, fetch); update_overlay!(of, ov[2], 120.0, info, 1, fetch)
+    z1, z2 = copy(ov[1].z[]), copy(ov[2].z[]); @test length(calls) == 2 && length(of.cache) == 2
+    flip(z) = reverse(z; dims = 1)                                                   # a stand-in for the new order of the longitude columns
+    @test reorder_overlays!(of, ov, flip) === of
+    @test ov[1].z[] == flip(z1) && ov[2].z[] == flip(z2) && ov[1].z[] != z1          # each overlay's own field, reordered
+    @test isempty(of.cache)                                                          # the cached fields are in the old order: dropped
+    @test of.loaded[:a] == 1 && of.loaded[:b] == 1                                   # the key is kept: same day and source
+    @test ov[1].visible[] && ov[2].visible[] && ov[1].levels[] == Float32[20.0] && ov[2].levels[] == Float32[120.0]   # nothing else changes
+    update_overlay!(of, ov[1], 25.0, info, 1, fetch)                                 # same key: nothing is read, the reordered field stays
+    @test length(calls) == 2 && ov[1].z[] == flip(z1) && ov[1].levels[] == Float32[25.0]
+    update_overlay!(of, ov[1], 25.0, info, 2, fetch)                                 # a new key reads again, in the new order of the data
+    @test length(calls) == 3 && calls[end] == (:a, 2)
+    # an overlay that is off holds an all-NaN field: it stays all NaN and the same size
+    off = add_contour_overlays!(ax, lon, lat, ((:c, :red),))[1]; of2 = OverlayFields((:c,))
+    reorder_overlays!(of2, [off], flip); @test size(off.z[]) == (10, 5) && all(isnan, off.z[]) && !off.visible[]
+end
+
 @testset "add_scroll_text!: a window of lines with ▲ ▼ buttons and a hint" begin
     fig = Figure(size = (400, 300)); g = GridLayout(fig[1, 1])
     lines = Observable(string.("line ", 1:30))

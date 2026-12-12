@@ -78,7 +78,7 @@ end
     t = h.details_text[]
     @test occursin("Data source: local OISST files (read only)", t) && occursin("OISST_PATH: set, /fake/data (read only)", t) && !occursin("in use:", t)
     @test occursin("Native Zarr store: /fake/zarr (read only); covers 2020-01-28 to 2020-02-02", t)
-    @test occursin("Map date: 2020-02-02, Monthly-climatology anomaly", t) && occursin("Map source: Zarr store (", t) && occursin("Time series: native 0.25° cell; full record", t)
+    @test occursin("Map date: 2020-02-02, Monthly-climatology anomaly", t) && occursin("Map: Zarr store (", t) && occursin("Time series: native 0.25° cell; full record", t)
 end
 
 @testset "build_explorer: start state without a Zarr store (the newest file day, box series)" begin
@@ -90,7 +90,7 @@ end
     @test h.series_insert_obs[] == "10×10° box near selected point, centre 155°E, 25°N"
     # no store: no "newer days" entry; the native note says why, with the reason the notebook knows
     @test messages(h) == ["Native series unavailable: no readable Zarr store folder", "Data source: local OISST files, read only"]
-    @test occursin("Native Zarr store: not available", h.details_text[]) && occursin("Map source: NetCDF files", h.details_text[]) &&
+    @test occursin("Native Zarr store: not available", h.details_text[]) && occursin("Map: NetCDF files", h.details_text[]) &&
           !occursin("covers", h.details_text[])
 end
 
@@ -195,19 +195,19 @@ end
     app = build(); h = app.handles; day!(h, 5); reset_reads!()
     h.map_source[] = :files
     @test h.map_used[] === :files && h.map_loaded[] == (5, :files) && all(isf(Date(2020, 2, 1)), app.map_obs.z[]) && file_reads() == 1 && zarr_reads() == 0     # the anomaly: file 5 minus the climatology of 1 February
-    @test h.map_shown[].date == Date(2020, 2, 1) && "Map source: NetCDF files" in messages(h)
+    @test h.map_shown[].date == Date(2020, 2, 1) && "Map: NetCDF files" in messages(h)
     day!(h, 9)                                                                                  # past the Zarr end: the files serve it, no clamp
     @test h.day_slider.value[] == 9 && h.map_shown[].date == Date(2020, 2, 5) && h.map_loaded[] == (9, :files) && all(isf(Date(2020, 2, 5)), app.map_obs.z[])
     @test h.cursor_text[] == "Cursor: 2020-02-05" && h.refusal[] === nothing && !any(m -> startswith(m, "Zarr store ends"), messages(h))
     h.map_source[] = :zarr                                                                      # back to Zarr while on day 9: the slider goes to the last Zarr day
     @test h.day_slider.value[] == 6 && h.map_used[] === :zarr && h.map_loaded[] == (6, :zarr) && h.map_shown[].date == Date(2020, 2, 2)
     @test h.map_status[] == clamp_msg("2020-02-05")
-    @test messages(h)[1:2] == ["Map source: Zarr store", clamp_msg("2020-02-05")]                  # the load runs first, so its entry is under the "Map source" entry
+    @test messages(h)[1:2] == ["Map: Zarr store", clamp_msg("2020-02-05")]                  # the load runs first, so its entry is under the "Map" entry
     # a failing file read when the source is switched: the map on screen (and its source) stay
     day!(h, 4); fail_files!(true); h.map_source[] = :files
     @test h.map_used[] === :zarr && h.map_loaded[] == (4, :zarr) && h.map_shown[].date == Date(2020, 1, 31)
     @test startswith(h.map_status[], "Could not read 2020-01-31 (anom_recompute) from the NetCDF files: ")
-    @test messages(h)[1] == "Map source: NetCDF files" && h.activity[][2].severity === :warning && startswith(h.activity[][2].message, "Could not read 2020-01-31")
+    @test messages(h)[1] == "Map: NetCDF files" && h.activity[][2].severity === :warning && startswith(h.activity[][2].message, "Could not read 2020-01-31")
     fail_files!(false)
     h.map_source[] = :zarr; reset_reads!()
 end
@@ -345,7 +345,7 @@ end
 @testset "series path: the 10° box mean, a location without an ocean cell, and back to the native cell" begin
     app = build(); h = app.handles; n0 = length(h.activity[])
     h.series_menu.i_selected[] = 2                                                              # "10° box mean"
-    @test h.series_source[] === :box && newest(h, 1) == ["Series source: 10° box mean"] && n_new(h, n0) == 1       # no "Point selected": it is the same request
+    @test h.series_source[] === :box && newest(h, 1) == ["Time series: 10° box mean"] && n_new(h, n0) == 1       # no "Point selected": it is the same request
     @test h.series_kind[] === :box && h.series_title[] == "Daily-climatology anomaly (box table)" && h.series_tag[] == "box_205.0E_25.0N"
     @test isapprox(ys(h), [-2.5, -1.5, -0.5, 0.5, 1.5, 2.5]; atol = 1e-6) && count(==(:red), h.series_col[]) == 3
     @test h.series_insert_obs[] == "10×10° box near selected point, centre 155°E, 25°N" && length(h.box_xy[]) == 5 && h.req_xy[] == Point2f(-155, 25)   # the marker is the request
@@ -355,7 +355,7 @@ end
     @test h.map_status[] == "No ocean cell in the 10° table at (100.0°E, -70.0°N). No box selected." && h.req_xy[] == Point2f(100.0, -70.0)
     h.select_at!(100.0, 30.0); @test h.series_kind[] === :box && length(h.box_xy[]) == 5 && h.map_status[] == ""
     h.series_menu.i_selected[] = 1                                                              # back: the last request is selected again with the native cell
-    @test h.series_source[] === :native && h.series_kind[] === :native && h.series_tag[] == "native_100.125E_30.125N" && newest(h, 1) == ["Series source: native 0.25° cell"]
+    @test h.series_source[] === :native && h.series_kind[] === :native && h.series_tag[] == "native_100.125E_30.125N" && newest(h, 1) == ["Time series: native 0.25° cell"]
     @test isempty(h.box_xy[]) && !any(startswith("Point selected: 100°E, 30°N"), messages(h)[1:1])
 end
 
@@ -536,10 +536,10 @@ end
     @test h.map_source[] === :files && h.map_used[] === :zarr && h.map_shown[].date == Date(2020, 1, 30)
     snap = ex.snapshot()
     @test snap["meta"]["map_source"] == "zarr" && snap["map"]["source"] == "zarr" && snap["map"]["date"] == Date(2020, 1, 30)
-    @test occursin("from Zarr store", snap["meta"]["provenance"]) && occursin("Map source: Zarr store", h.details_text[])
+    @test occursin("from Zarr store", snap["meta"]["provenance"]) && occursin("Map: Zarr store", h.details_text[])
     fail_files!(false); h.map_source[] = :zarr; h.map_source[] = :files                          # it is served now: the source is the files
     snap = ex.snapshot(); @test snap["meta"]["map_source"] == "files" && snap["map"]["source"] == "files" && occursin("from NetCDF files", snap["meta"]["provenance"])
-    @test occursin("Map source: NetCDF files", h.details_text[]) && !occursin("monthly climatology file", details_line(h, "Map source"))
+    @test occursin("Map: NetCDF files", h.details_text[]) && !occursin("monthly climatology file", details_line(h, "Map:"))
     # the refused provided anomaly under Zarr: the snapshot describes the map on screen (the monthly anomaly), not the field asked for
     h.map_source[] = :zarr; h.var_menu.i_selected[] = 2
     snap = ex.snapshot(); @test h.sel_variable[] == "anom" && snap["map"]["variable"] == "anom_recompute" && snap["display"]["map_variable"] == "anom"   # shown, and what is asked for
@@ -568,9 +568,9 @@ end
     @test wait_for(() -> h.last_export[] != "")
     name = basename(h.last_export[])
     @test name == app.export_png.data_name() && isfile(h.last_export[]) && h.map_status[] == "Saved " * name
-    shown = ExplorerCore.clip_path(name, 40)                                                    # a long file name is cut in the middle (40 characters) in Activity and in Details
+    shown = ExplorerCore.clip_path(name, 40)                                                    # a long file name is cut in the middle (40 characters) in Activity; Details shows it whole
     @test length(name) > 40 && shown != name && length(shown) == 40
-    @test h.activity[][1].message == "saved " * shown && h.activity[][1].severity === :info && details_line(h, "Last export") == "Last export: " * shown
+    @test h.activity[][1].message == "saved " * shown && h.activity[][1].severity === :info && details_line(h, "Last export") == "Last export: " * name
     @test !occursin(dirname(h.last_export[]), h.activity[][1].message) && !occursin(dirname(h.last_export[]), details_line(h, "Last export"))   # the folder is in Details' Output line only
     # a refused folder through the button: a refusal entry and the status line, and no last export
     kw = app_kwargs(); app2 = build_explorer(; kw..., output_request = (dir = "/fake/data/exports", chosen_by = "test"), jld2 = JLD2); h2 = app2.handles
@@ -610,13 +610,15 @@ end
 @testset "details: the Details group follows the state on screen" begin
     app = build(); h = app.handles
     @test details_line(h, "Polygon") == "Polygon: none" && details_line(h, "Running mean") == "Running mean: off (daily values)"
+    @test h.nday_menu.selection[] == 1 && h.nday_menu.options[][1][1] == "off (daily values)"                  # the menu and Details say the same about no running mean
     h.tools.poly_verts[] = Point2f[(150, 20), (160, 20)]; @test details_line(h, "Polygon") == "Polygon: open, 2 vertices"
     h.tools.poly_verts[] = Point2f[(150, 20), (160, 20), (160, 30)]; h.tools.poly_closed[] = true; @test details_line(h, "Polygon") == "Polygon: closed, 3 vertices"
     h.tools.poly_closed[] = false; h.tools.poly_verts[] = Point2f[(150, 20)]; @test details_line(h, "Polygon") == "Polygon: open, 1 vertex"
     day!(h, 3); @test details_line(h, "Map date") == "Map date: 2020-01-30, Monthly-climatology anomaly"
     day!(h, 7); @test details_line(h, "Map date") == "Map date: 2020-02-02, Monthly-climatology anomaly"                    # the map on screen, not the slider's request
     h.var_menu.i_selected[] = 3; @test details_line(h, "Map date") == "Map date: 2020-02-02, Sea-surface temperature"
-    h.map_source[] = :files; @test occursin("Map source: NetCDF files", h.details_text[]) && !occursin("provided anomaly is NetCDF only", h.details_text[])
+    @test details_line(h, "Map:") == "Map: Zarr store"                                           # plain SST: no explanation of the monthly anomaly
+    h.map_source[] = :files; @test occursin("Map: NetCDF files", h.details_text[]) && !occursin("provided anomaly is NetCDF only", h.details_text[])
     h.series_menu.i_selected[] = 2; @test details_line(h, "Time series") == "Time series: 10° box mean; full record" && occursin("Series: Daily-climatology anomaly, 10.0°×10.0° box mean", h.details_text[])   # the Field menu is the map; the series display is the Shows menu
     @test occursin("Provenance: Data: local OISST files (read only)", h.details_text[]) && occursin("Reference period 1992–2011", h.details_text[]) && occursin("Map centred on 20°E, edge at 160°W", h.details_text[])
 end
@@ -1228,6 +1230,12 @@ end
         L = ExplorerCore.wrap_px(t, ExplorerCore.TEXT_PX, ExplorerCore.TEXT_FS)
         @test all(l -> ExplorerCore.text_width(l, ExplorerCore.TEXT_FS) <= ExplorerCore.TEXT_PX, L)
     end
+    # a long output folder is shown whole in Details (no "…"), over several lines none wider than the window; Activity still clips a path (40 characters)
+    deep = joinpath(mktempdir(), "a_long_folder_name_" * "x" ^ 20, "and_another_long_one_" * "y" ^ 20)
+    hd = build_explorer(; app_kwargs()..., output_request = (dir = deep, chosen_by = "test"), jld2 = Climatology.JLD2).handles
+    outline = details_line(hd, "Output folder"); @test !occursin("…", outline) && occursin(joinpath("a_long_folder_name_" * "x" ^ 20, "and_another_long_one_" * "y" ^ 20), outline)
+    Lo = ExplorerCore.wrap_px(hd.details_text[], ExplorerCore.TEXT_PX, ExplorerCore.TEXT_FS)
+    @test !any(l -> occursin("…", l), Lo) && all(l -> ExplorerCore.text_width(l, ExplorerCore.TEXT_FS) <= ExplorerCore.TEXT_PX, Lo) && length(Lo) > length(split(hd.details_text[], "\n"))
     for k in 1:6; h.log_activity!(:info, "Entry $k: " * join(fill("words", 14), " ")); end
     lines = h.activity_lines_obs[]; @test length(lines) > 6 && all(l -> ExplorerCore.text_width(l, ExplorerCore.TEXT_FS) <= ExplorerCore.TEXT_PX, lines)
     h.open_group[] = 7; @test h.details_win.label.width[] == 258; h.open_group[] = 8; @test h.activity_win.label.width[] == 258             # the window is 258 px wide when its group is open

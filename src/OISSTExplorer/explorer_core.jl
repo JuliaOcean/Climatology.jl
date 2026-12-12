@@ -1229,8 +1229,8 @@ inside the message `output_note`.
 - `zarr_dir`: the native Zarr folder, or `nothing`; both folders are read only, and the text says so. `zarr_coverage`: `(first, last)` dates of the store's time
   axis, or `nothing`; it is written after the folder ("covers <first> to <last>"). The reason why there is no store is in the startup entry of the activity log, not here.
 - `map_source`: the source the map on screen was read from, `"Zarr store"`, `"NetCDF files"` or `""` (no map yet, the line is left out). The sources
-  are strict, so this is the only one that was read. Under Zarr the line adds that the monthly-climatology anomaly is the Zarr SST minus the monthly
-  climatology file, and that the provided anomaly is only in the NetCDF files.
+  are strict, so this is the only one that was read. Under Zarr, and only while the map shows the monthly-climatology anomaly (`map_variable == "anom_recompute"`), the line adds
+  that this anomaly is the Zarr SST minus the monthly climatology file, and that the provided anomaly is only in the NetCDF files.
 - `series_source`: `"native 0.25° cell"`, `"10° box mean"`, ... or `""`; `series_range`: `nothing` (full record) or `(first, last)`; `nday`: running mean.
 - `map_variable`, `map_date`: the field and day on the map (the selected date); `polygon_vertices` / `polygon_closed`: the polygon being drawn.
 - `series`: the short sentence that says what the series panel draws (quantity, place, running mean, missing days); `output_dir` / `output_note`
@@ -1254,8 +1254,8 @@ function details_text(; mode = "", oisst_path_env = "", input_path = "", zarr_di
     push!(L, "Running mean: " * (nday > 1 ? "$nday days" : "off (daily values)"))
     push!(L, "Map date: " * (map_date === nothing ? "no map yet" : string(map_date)) *
              (isempty(map_variable) ? "" : ", " * quantity_name(map_variable)))
-    isempty(map_source) || push!(L, "Map source: " * map_source *
-             (map_source == "Zarr store" ? " (monthly-climatology anomaly = Zarr SST minus the monthly climatology file; the provided anomaly is NetCDF only)" : ""))
+    isempty(map_source) || push!(L, "Map: " * map_source *
+             (map_source == "Zarr store" && map_variable == "anom_recompute" ? " (monthly-climatology anomaly = Zarr SST minus the monthly climatology file; the provided anomaly is NetCDF only)" : ""))
     push!(L, "Polygon: " * (polygon_vertices == 0 ? "none" : (polygon_closed ? "closed" : "open") * ", $polygon_vertices " *
              (polygon_vertices == 1 ? "vertex" : "vertices")))
     push!(L, "Output folder: " * (isempty(output_dir) ? "not set" : P(output_dir)) * (isempty(output_note) ? "" : " (" * clip_paths_in(output_note, path_chars) * ")"))
