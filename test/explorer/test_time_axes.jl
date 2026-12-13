@@ -149,6 +149,10 @@ legacy(d) = year(d) + (dayofyear(d) - 1) / 365.25
         @test unit_words(HourlyAxis(DateTime(2021, 1, 1), DateTime(2021, 1, 1, 2))).many == "hours"
         @test_throws ArgumentError unit_words(Week(1))
         @test_throws ArgumentError unit_words(TimeAxis([Date(2021, 1, 1), Date(2021, 1, 2), Date(2021, 1, 4)]))   # irregular: no step
+        # T0: a cyclic axis gives the words of its kind; labels and reference period do not matter
+        @test unit_words(CyclicAxis(:month)) == unit_words(Month(1)) == (one = "month", many = "months", adjective = "monthly")
+        @test unit_words(CyclicAxis(:day)) == unit_words(Day(1)) == (one = "day", many = "days", adjective = "daily")
+        @test unit_words(CyclicAxis(:month; labels = [DateTime(0, m, 16) for m in 1:12], reference = (Date(1992, 1, 1), Date(2011, 12, 31)))) == unit_words(Month(1))
     end
 
     @testset "decimal year" begin

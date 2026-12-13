@@ -391,7 +391,7 @@ end
     unit_words(axis)
 
 The words of a time step, for text: `Day(1)` gives `("day", "days", "daily")`, `Hour(1)` `("hour", "hours", "hourly")`, `Month(1)` `("month", "months", "monthly")`.
-Any other step is an `ArgumentError`.
+Any other step is an `ArgumentError`. A [`TimeAxis`](@ref) uses its step; a [`CyclicAxis`](@ref) uses the step of its kind (`:month` is `Month(1)`, `:day` is `Day(1)`).
 """
 function unit_words(step::Period)
     step == Day(1) && return (one = "day", many = "days", adjective = "daily")
@@ -403,6 +403,8 @@ function unit_words(ax::TimeAxis)
     ax.step === nothing && throw(ArgumentError("unit_words: the axis has no step (irregular, or one stamp)"))
     return unit_words(ax.step)
 end
+# A cyclic axis knows its kind, so the words follow without the caller restating them: `:month` gives the words of `Month(1)`, `:day` those of `Day(1)`.
+unit_words(ax::CyclicAxis) = unit_words(ax.kind === :month ? Month(1) : Day(1))
 
 ## decimal year
 
