@@ -9,7 +9,7 @@ module TimeAxes
 using Dates
 
 export AbstractCalendar, Gregorian, nslots, days_in_year,
-       TimeAxis, DailyAxis, MonthlyAxis, HourlyAxis, regularity, axis_step,
+       TimeAxis, DailyAxis, MonthlyAxis, HourlyAxis, regularity, axis_step, gaps,
        CyclicAxis, slot_of,
        RULES, bounds, stamp_position,
        unit_words, decimal_year, decimal_year_legacy
@@ -57,14 +57,28 @@ const PROVENANCES = (:decoded, :raw_plus_descriptor, :assumed)
 An axis of stored stamps (`stamps`, a sorted `Vector{T}` with `T` `Date` or `DateTime`), never a formula.
 
 - `step`: derived from the stamps (see [`axis_step`](@ref)), a `Dates.Period` or `nothing` when irregular, or when there is only one stamp.
+  With a declared `step` keyword (below) it is that nominal step.
 - `regularity` ([`regularity`](@ref)): `:regular` (regular in index and duration), `:regular_in_index` (months: one stamp per month, durations 28 to 31 days),
-  or `:irregular`. One stamp gives `:irregular`, since no step can be derived.
+  `:irregular`, or `:regular_with_gaps` (a declared step and at least one missing grid point). One stamp with no declared step gives `:irregular`, since no
+  step can be derived.
 - `provenance`: `:decoded`, `:raw_plus_descriptor` or `:assumed`, and `source` the text it came from (file and units string).
 
 `TimeAxis(stamps; calendar, provenance, source)` derives the step. For `Date` stamps a Month step is tried first, so two stamps `1 Jan, 1 Feb`
 give `Month(1)`, not `Day(31)`. A month step needs one stamp per month (or every k-th month), all on the same day of the month, or all on the last day
 of the month. `DateTime` stamps are never monthly: equal gaps give a Day, Hour, Minute, Second or Millisecond step, otherwise the axis is irregular.
 The named constructors `DailyAxis`, `MonthlyAxis` and `HourlyAxis` check the stamps against the step and throw an `ArgumentError` when they do not match.
+
+**A declared (nominal) step.** `TimeAxis(stamps; step = Day(1))` says what the dataset is, for data that has holes (real OISST has missing days). Every stamp must lie
+on the grid `first + k * step`, otherwise an `ArgumentError` names the stamp: regularity is still checked, never assumed. Grid points between the first and the last
+stamp that have no stamp are the **gaps** ([`gaps`](@ref)); `axis_step`, `unit_words` and `regularity` then use the declared step (`:regular_with_gaps` when there are
+gaps). Rules:
+- `step` is `Month(k)` for `Date` stamps, or a fixed length (`Week`, `Day`, `Hour`, `Minute`, `Second`, `Millisecond`). A `Date` axis needs whole days; `DateTime`
+  stamps are never monthly. A `Year` step is not accepted: use `Month(12)`.
+- Month grid: compared by year and month, never by `first + Month(1)` stamp by stamp (31 Jan + 1 month is 28 Feb). All stamps must be on the same day of the month
+  or all on the last day of the month, and two stamps may not share a month. Gaps are `first + Month(j*k)` (clamped to the last day of a shorter month, so a gap of a day-30 axis in February is 28 or 29 Feb), or the last day of the month on a month-end axis.
+- One stamp is accepted: it takes the declared step, no gaps.
+- Only interior gaps can be found. A missing stretch before the first or after the last stamp is invisible, since the grid starts at the first stamp.
+- A declared step finer than the stamps is allowed (stamps every 2 days with `Day(1)` give a gap between each pair), but the number of gaps is capped at 10 million.
 
 ```
 using Climatology.TimeAxes, Dates
@@ -79,18 +93,29 @@ struct TimeAxis{T<:Union{Date,DateTime},C<:AbstractCalendar}
     regularity::Symbol
     provenance::Symbol
     source::String
+    declared::Bool                 # the step was declared by the caller (the nominal step), not derived
+    gap_stamps::Vector{T}          # the missing grid points between the first and the last stamp (empty unless declared)
 end
 
-"The step of the axis: a `Dates.Period`, or `nothing` when irregular (or with one stamp)."
+"The step of the axis: the declared (nominal) step if there is one, else the derived `Dates.Period`, or `nothing` when irregular (or with one stamp)."
 axis_step(ax::TimeAxis) = ax.step
 
-"`:regular`, `:regular_in_index` or `:irregular`, see [`TimeAxis`](@ref)."
+"`:regular`, `:regular_in_index`, `:irregular` or `:regular_with_gaps`, see [`TimeAxis`](@ref)."
 regularity(ax::TimeAxis) = ax.regularity
+
+"""
+    gaps(axis) -> Vector
+
+The missing grid points between the first and the last stamp of an axis with a declared step (a copy; empty without a declared step or without gaps).
+Only interior gaps are found: a missing stretch at either end cannot be seen.
+"""
+gaps(ax::TimeAxis) = copy(ax.gap_stamps)
 
 Base.length(ax::TimeAxis) = length(ax.stamps)
 Base.show(io::IO, ax::TimeAxis{T}) where T =
     print(io, "TimeAxis{", T, "}(", length(ax.stamps), " stamps, ", first(ax.stamps), " to ", last(ax.stamps),
-          ", step ", ax.step === nothing ? "none" : ax.step, ", ", ax.regularity, ", ", ax.provenance, ")")
+          ", step ", ax.step === nothing ? "none" : ax.step, ax.declared ? " (declared)" : "", ", ", ax.regularity,
+          isempty(ax.gap_stamps) ? "" : ", $(length(ax.gap_stamps)) gaps", ", ", ax.provenance, ")")
 
 function check_stamps(stamps)
     isempty(stamps) && throw(ArgumentError("TimeAxis: the stamps are empty"))
@@ -144,20 +169,81 @@ regularity_of(::Nothing) = :irregular
 regularity_of(::Month) = :regular_in_index
 regularity_of(::Period) = :regular
 
+const MAX_GAPS = 10_000_000
+const FIXED_STEPS = Union{Week,Day,Hour,Minute,Second,Millisecond}
+
+# the grid index (0, 1, ...) of every stamp for a declared step, and the function that gives the stamp of any grid index; errors for a stamp off the grid
+function grid_of(s::Vector{Date}, step::Month)
+    k = Dates.value(step)
+    k >= 1 || throw(ArgumentError("TimeAxis: a declared step must be positive, got $step"))
+    mi = [12 * year(d) + month(d) for d in s]
+    all(d -> d == lastdayofmonth(d), s) || all(d -> day(d) == day(s[1]), s) ||
+        throw(ArgumentError("TimeAxis: a declared $step step needs every stamp on the same day of the month, or every stamp on the last day of the month"))
+    for i in eachindex(s)
+        (mi[i] - mi[1]) % k == 0 || throw(ArgumentError("TimeAxis: stamp $(s[i]) (position $i) is not on the $step grid from $(s[1])"))
+        i > 1 && mi[i] == mi[i-1] && throw(ArgumentError("TimeAxis: stamps $(s[i-1]) and $(s[i]) are in the same month, so not on a $step grid"))
+    end
+    month_end = all(d -> d == lastdayofmonth(d), s)
+    at(j) = month_end ? lastdayofmonth(firstdayofmonth(s[1]) + Month(j * k)) : s[1] + Month(j * k)
+    return [(m - mi[1]) ÷ k for m in mi], at
+end
+function grid_of(s::Vector{Date}, step::FIXED_STEPS)
+    ms = Dates.toms(step)
+    ms > 0 || throw(ArgumentError("TimeAxis: a declared step must be positive, got $step"))
+    ms % 86_400_000 == 0 || throw(ArgumentError("TimeAxis: Date stamps need a step of whole days or months, got $step"))
+    nd = ms ÷ 86_400_000
+    idx = Int[]
+    for i in eachindex(s)
+        off = Dates.value(s[i] - s[1])
+        off % nd == 0 || throw(ArgumentError("TimeAxis: stamp $(s[i]) (position $i) is not on the $step grid from $(s[1])"))
+        push!(idx, off ÷ nd)
+    end
+    return idx, j -> s[1] + Day(j * nd)
+end
+function grid_of(s::Vector{DateTime}, step::FIXED_STEPS)
+    ms = Dates.toms(step)
+    ms > 0 || throw(ArgumentError("TimeAxis: a declared step must be positive, got $step"))
+    idx = Int[]
+    for i in eachindex(s)
+        off = Dates.value(s[i] - s[1])
+        off % ms == 0 || throw(ArgumentError("TimeAxis: stamp $(s[i]) (position $i) is not on the $step grid from $(s[1])"))
+        push!(idx, off ÷ ms)
+    end
+    return idx, j -> s[1] + Millisecond(j * ms)
+end
+grid_of(::Vector{DateTime}, step::Month) = throw(ArgumentError("TimeAxis: DateTime stamps are never monthly (declared step $step); use Date stamps"))
+grid_of(::Vector, step::Period) = throw(ArgumentError("TimeAxis: a declared step must be Month(k) or a fixed length (Week, Day, Hour, Minute, Second, Millisecond), got $step"))
+
+function declared_grid(s::Vector{T}, step::Period) where T
+    length(s) == 1 && return T[]
+    idx, at = grid_of(s, step)
+    total = sum(idx[i+1] - idx[i] - 1 for i in 1:length(idx)-1)
+    total > MAX_GAPS && throw(ArgumentError("TimeAxis: the declared step $step leaves $total missing grid points between $(s[1]) and $(s[end]) (the limit is $MAX_GAPS): is it too fine for these stamps?"))
+    out = T[]
+    for i in 1:length(idx)-1, j in idx[i]+1:idx[i+1]-1
+        push!(out, at(j))
+    end
+    return out
+end
+
 function TimeAxis(stamps::AbstractVector{T}; calendar::AbstractCalendar = Gregorian(), provenance::Symbol = :assumed,
-                  source::AbstractString = "") where T<:Union{Date,DateTime}
+                  source::AbstractString = "", step::Union{Period,Nothing} = nothing) where T<:Union{Date,DateTime}
     provenance in PROVENANCES || throw(ArgumentError("TimeAxis: provenance must be one of $(PROVENANCES), got $(repr(provenance))"))
     s = collect(T, stamps)
     check_stamps(s)
-    st = derive_step(s)
-    return TimeAxis(s, calendar, st, regularity_of(st), provenance, String(source))
+    if step === nothing
+        st = derive_step(s)
+        return TimeAxis(s, calendar, st, regularity_of(st), provenance, String(source), false, T[])
+    end
+    g = declared_grid(s, step)
+    return TimeAxis(s, calendar, step, isempty(g) ? regularity_of(step) : :regular_with_gaps, provenance, String(source), true, g)
 end
 
 # the named constructors: the stamps must be consistent with the declared step; one stamp is accepted and takes the declared step
 function declared_axis(s, step::Period, what::AbstractString; kw...)
     ax = TimeAxis(s; kw...)
     if length(ax.stamps) == 1
-        return TimeAxis(ax.stamps, ax.calendar, step, regularity_of(step), ax.provenance, ax.source)
+        return TimeAxis(ax.stamps, ax.calendar, step, regularity_of(step), ax.provenance, ax.source, false, empty(ax.stamps))
     end
     ax.step == step || throw(ArgumentError("$what: the stamps are not $(lowercase(what[1:end-4])) (" *
         (ax.step === nothing ? "irregular: a gap or an unequal step" : "found a step of $(ax.step)") * ")"))

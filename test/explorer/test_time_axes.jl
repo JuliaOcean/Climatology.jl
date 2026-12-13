@@ -182,4 +182,109 @@ legacy(d) = year(d) + (dayofyear(d) - 1) / 365.25
         @test all(decimal_year(d) == mk(d) for d in Date(2019, 1, 1):Day(1):Date(2022, 12, 31))
     end
 
+    # S1b: a declared (nominal) step, for data with holes
+    @testset "declared step: daily with gaps" begin
+        full = collect(Date(2021, 1, 1):Day(1):Date(2021, 1, 10))
+        d = deleteat!(copy(full), [4, 5, 9])                                   # 4, 5 and 9 Jan missing
+        a = TimeAxis(d; step = Day(1))
+        @test axis_step(a) == Day(1) && regularity(a) == :regular_with_gaps && a.declared
+        @test gaps(a) == [Date(2021, 1, 4), Date(2021, 1, 5), Date(2021, 1, 9)]
+        @test unit_words(a) == unit_words(Day(1)) && length(a) == 7
+        # the same stamps without a declared step: no step, irregular, no words (unchanged behaviour)
+        b = TimeAxis(d); @test axis_step(b) === nothing && regularity(b) == :irregular && isempty(gaps(b)) && !b.declared
+        @test_throws ArgumentError unit_words(b)
+        # no gaps: plain regular, and gaps() is a copy
+        c = TimeAxis(full; step = Day(1)); @test regularity(c) == :regular && isempty(gaps(c)) && c.declared
+        g = gaps(a); push!(g, Date(2030, 1, 1)); @test length(gaps(a)) == 3
+        # a stamp off the grid is an error that names it; so are duplicates and unsorted stamps
+        err = try TimeAxis([Date(2021, 1, 1), Date(2021, 1, 3), Date(2021, 1, 4)]; step = Day(2)); nothing catch e; e end
+        @test err isa ArgumentError && occursin("2021-01-04", err.msg) && occursin("position 3", err.msg) && occursin("grid", err.msg)
+        @test_throws ArgumentError TimeAxis([Date(2021, 1, 2), Date(2021, 1, 1)]; step = Day(1))
+        @test_throws ArgumentError TimeAxis([Date(2021, 1, 1), Date(2021, 1, 1)]; step = Day(1))
+        @test_throws ArgumentError TimeAxis(Date[]; step = Day(1))
+        # a declared step coarser than the data: the stamps are off the grid
+        @test_throws ArgumentError TimeAxis(full; step = Day(2))
+        # a finer declared step than the stamps: every second day present, the days between are gaps
+        e = TimeAxis([Date(2021, 1, 1), Date(2021, 1, 3), Date(2021, 1, 5)]; step = Day(1))
+        @test gaps(e) == [Date(2021, 1, 2), Date(2021, 1, 4)] && regularity(e) == :regular_with_gaps
+        # Week and multi-day steps
+        w = TimeAxis([Date(2021, 1, 4), Date(2021, 1, 11), Date(2021, 1, 25)]; step = Week(1))
+        @test axis_step(w) == Week(1) && gaps(w) == [Date(2021, 1, 18)]
+        @test_throws ArgumentError TimeAxis(full; step = Hour(12))                   # Date stamps need whole days
+        @test_throws ArgumentError TimeAxis(full; step = Day(0))
+        @test_throws ArgumentError TimeAxis(full; step = Year(1))
+        @test_throws ArgumentError TimeAxis(full; step = Day(-1))
+        # a large but sensible gap count is accepted (200 years of daily steps between two stamps: 73,000 gaps) ...
+        big = TimeAxis([Date(1900, 1, 1), Date(2100, 1, 1)]; step = Day(1)); @test length(gaps(big)) == Dates.value(Date(2100, 1, 1) - Date(1900, 1, 1)) - 1
+        # ... and a runaway one is refused with a message that names the step (a millisecond grid over two DateTime stamps a year apart)
+        err = try TimeAxis([DateTime(2020, 1, 1), DateTime(2021, 1, 1)]; step = Millisecond(1)); nothing catch e; e end
+        @test err isa ArgumentError && occursin("limit", err.msg) && occursin("too fine", err.msg)
+    end
+
+    @testset "declared step: single stamp, leap day, gaps at the ends" begin
+        one = TimeAxis([Date(2021, 5, 5)]; step = Day(1))                           # accepted: it takes the declared step
+        @test axis_step(one) == Day(1) && isempty(gaps(one)) && regularity(one) == :regular && unit_words(one).many == "days"
+        @test regularity(TimeAxis([Date(2021, 5, 5)]; step = Month(1))) == :regular_in_index
+        @test axis_step(TimeAxis([DateTime(2021, 5, 5, 3)]; step = Hour(1))) == Hour(1)
+        # leap day: 28 Feb, 1 Mar in 2020 with 29 Feb missing
+        lp = TimeAxis([Date(2020, 2, 27), Date(2020, 2, 28), Date(2020, 3, 1)]; step = Day(1))
+        @test gaps(lp) == [Date(2020, 2, 29)]
+        lp2 = TimeAxis([Date(2021, 2, 27), Date(2021, 2, 28), Date(2021, 3, 1)]; step = Day(1)); @test isempty(gaps(lp2)) && regularity(lp2) == :regular   # 2021: no 29 Feb
+        full20 = collect(Date(2020, 2, 25):Day(1):Date(2020, 3, 3)); @test isempty(gaps(TimeAxis(full20; step = Day(1))))
+        # a gap at either END cannot be seen: the grid starts at the first stamp and stops at the last
+        trunc = TimeAxis(collect(Date(2021, 1, 5):Day(1):Date(2021, 1, 8)); step = Day(1))
+        @test isempty(gaps(trunc)) && first(trunc.stamps) == Date(2021, 1, 5)       # 1-4 Jan, if they belonged to the record, are not reported
+    end
+
+    @testset "declared step: monthly grid (the 31 Jan + 1 month trap)" begin
+        # the 15th, the 1st: one month missing
+        for day0 in (15, 1)
+            st = [Date(2021, m, day0) for m in (1, 2, 3, 5, 6)]
+            a = TimeAxis(st; step = Month(1))
+            @test axis_step(a) == Month(1) && gaps(a) == [Date(2021, 4, day0)] && regularity(a) == :regular_with_gaps && unit_words(a).adjective == "monthly"
+        end
+        # month ends (the 31st and its clamps): Jan 31, Feb 28, Mar 31, then May 31 (April missing)
+        me = TimeAxis([Date(2021, 1, 31), Date(2021, 2, 28), Date(2021, 3, 31), Date(2021, 5, 31)]; step = Month(1))
+        @test gaps(me) == [Date(2021, 4, 30)] && axis_step(me) == Month(1)
+        me20 = TimeAxis([Date(2020, 1, 31), Date(2020, 2, 29), Date(2020, 4, 30)]; step = Month(1)); @test gaps(me20) == [Date(2020, 3, 31)]
+        # a day-31 axis that is NOT month-end in February is refused (mixed days of the month)
+        @test_throws ArgumentError TimeAxis([Date(2021, 1, 31), Date(2021, 2, 27)]; step = Month(1))
+        @test_throws ArgumentError TimeAxis([Date(2021, 1, 1), Date(2021, 2, 15), Date(2021, 3, 1)]; step = Month(1))
+        # the naive stamp-by-stamp rule would call Jan 31 + 1 month = Feb 28 and Feb 28 + 1 month = Mar 28, so Mar 31 would look off the grid
+        @test Date(2021, 1, 31) + Month(1) == Date(2021, 2, 28) && Date(2021, 2, 28) + Month(1) == Date(2021, 3, 28)
+        @test isempty(gaps(TimeAxis([Date(2021, 1, 31), Date(2021, 2, 28), Date(2021, 3, 31)]; step = Month(1))))
+        # two stamps in one month are not on a monthly grid; neither is a step of two months with an odd month
+        @test_throws ArgumentError TimeAxis([Date(2021, 1, 1), Date(2021, 1, 20)]; step = Month(1))
+        @test_throws ArgumentError TimeAxis([Date(2021, 1, 1), Date(2021, 2, 1)]; step = Month(2))
+        bi = TimeAxis([Date(2021, 1, 1), Date(2021, 3, 1), Date(2021, 7, 1)]; step = Month(2)); @test gaps(bi) == [Date(2021, 5, 1)]
+        # across a year end
+        ye = TimeAxis([Date(2020, 11, 15), Date(2021, 2, 15)]; step = Month(1)); @test gaps(ye) == [Date(2020, 12, 15), Date(2021, 1, 15)]
+        # DateTime stamps are never monthly
+        @test_throws ArgumentError TimeAxis([DateTime(2021, 1, 1), DateTime(2021, 2, 1)]; step = Month(1))
+    end
+
+    @testset "declared step: hourly DateTime with a gap" begin
+        t0 = DateTime(2021, 3, 1, 0)
+        hs = [t0 + Hour(h) for h in (0, 1, 2, 5, 6, 8)]                            # 3, 4 and 7 h missing
+        a = TimeAxis(hs; step = Hour(1))
+        @test axis_step(a) == Hour(1) && gaps(a) == [t0 + Hour(3), t0 + Hour(4), t0 + Hour(7)] && regularity(a) == :regular_with_gaps
+        @test unit_words(a) == unit_words(Hour(1)) && eltype(gaps(a)) == DateTime
+        @test axis_step(TimeAxis(hs)) === nothing                                   # without the declaration: irregular
+        @test_throws ArgumentError TimeAxis([t0, t0 + Minute(90)]; step = Hour(1))   # a half hour off the grid
+        @test isempty(gaps(TimeAxis([t0 + Minute(15 * k) for k in 0:8]; step = Minute(15))))
+        @test_throws ArgumentError TimeAxis(hs; step = Hour(2))                      # hour 1 is off a 2-hour grid from hour 0
+    end
+
+    @testset "declared step: the three existing labels still work, and show" begin
+        @test regularity(DailyAxis(Date(2021, 1, 1), Date(2021, 1, 5))) == :regular
+        @test regularity(MonthlyAxis([Date(2021, 1, 1), Date(2021, 2, 1)])) == :regular_in_index
+        @test regularity(TimeAxis([Date(2021, 1, 1), Date(2021, 1, 4), Date(2021, 1, 5)])) == :irregular
+        s = sprint(show, TimeAxis([Date(2021, 1, 1), Date(2021, 1, 4)]; step = Day(1)))
+        @test occursin("declared", s) && occursin("2 gaps", s) && occursin("regular_with_gaps", s)
+        @test !occursin("declared", sprint(show, DailyAxis(Date(2021, 1, 1), Date(2021, 1, 3))))
+        # the named constructors still reject gaps (they check the DERIVED step); a declared axis is the way to accept them
+        @test_throws ArgumentError DailyAxis([Date(2021, 1, 1), Date(2021, 1, 3)])
+        @test :gaps in names(Climatology.TimeAxes) && !isdefined(Base, :gaps)
+    end
+
 end
