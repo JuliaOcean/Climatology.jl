@@ -10,5 +10,6 @@ import Climatology.OISSTExplorer: ExplorerCore   # the package's module, importe
 
 include("OISSTExplorer/explorer_makie.jl")     # module ExplorerMakie: helpers shared by the explorers (no data access)
 include("OISSTExplorer/explorer_app.jl")       # module ExplorerApp: adds the method of `build_explorer`
+include("ECCOExplorer/ecco_app.jl")            # module ECCOApp: adds the method of `build_ecco_explorer` (ECCO code in an extension named for OISST; see that file)
 
 end

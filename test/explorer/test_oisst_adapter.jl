@@ -4,6 +4,8 @@
 # by a stub so the strict zarr / file decisions (no silent fallback from one to the other) can be checked on their own.
 using Test, Dates
 using Climatology.OISSTExplorer.OISSTAdapter   # the package module (moved to src/OISSTExplorer/)
+import Climatology
+const TA = Climatology.TimeAxes
 
 # the fakes (a fake native module, a fake store, the day lists and the tiny climatology file) are shared: see test_fixtures.jl
 include(joinpath(@__DIR__, "test_fixtures.jl"))
@@ -11,6 +13,31 @@ include(joinpath(@__DIR__, "test_fixtures.jl"))
 @testset "map_sources" begin
     @test map_sources(mk(FakeStore(:none))) == [:zarr, :files]
     @test map_sources(mk(nothing)) == [:files]
+end
+
+@testset "time_axis: built once from the file dates, declared daily, gaps allowed (S3a)" begin
+    a = mk(FakeStore(:none)); ax = time_axis(a)
+    @test ax isa TA.TimeAxis{Date} && ax.stamps == days.dates && length(ax) == length(a.days.dates) == 4
+    @test TA.axis_step(ax) == Day(1) && TA.regularity(ax) == :regular && isempty(TA.gaps(ax)) && TA.unit_words(ax) == TA.unit_words(Day(1))
+    @test ax.provenance === :raw_plus_descriptor && occursin("file names", ax.source) && occursin("oisst-avhrr-v02r01", ax.source)   # not :decoded: nothing was decoded
+    @test time_axis(a).stamps === time_axis(a).stamps                           # built once: the same vector every call, nothing validated or sorted per call
+    # the Zarr axis is another axis and stays alone: the store holds 3 days, the files 4
+    @test a.native.store.dates == FakeNative.DAYS && length(ax) != length(a.native.store.dates) && ax.stamps !== a.native.store.dates
+    # a record with a missing day: the axis keeps its daily step, the missing day is a gap, and the words still work (OISST has holes)
+    g = OISSTAdapterData(; days = (dates = [Date(2020, 1, 31), Date(2020, 2, 1), Date(2020, 2, 3), Date(2020, 2, 4)], files = ["a", "b", "c", "d"]),
+        native = (mod = FakeNative, store = nothing), file_climatology = clim_file)
+    gx = time_axis(g)
+    @test TA.axis_step(gx) == Day(1) && TA.regularity(gx) == :regular_with_gaps && TA.gaps(gx) == [Date(2020, 2, 2)] && TA.unit_words(gx).adjective == "daily"
+    # the preliminary flags stay with the OISST days, not in the axis
+    p = OISSTAdapterData(; days = (dates = days.dates, files = days.files, preliminary = [false, false, false, true]), native = (mod = FakeNative, store = nothing), file_climatology = clim_file)
+    @test p.days.preliminary == [false, false, false, true] && !hasfield(typeof(time_axis(p)), :preliminary)
+    # one day is a valid record; bad dates are refused with the axis's own message
+    one = OISSTAdapterData(; days = (dates = [Date(2020, 1, 1)], files = ["a"]), native = (mod = FakeNative, store = nothing), file_climatology = clim_file)
+    @test length(time_axis(one)) == 1 && TA.axis_step(time_axis(one)) == Day(1)
+    bad(d) = OISSTAdapterData(; days = (dates = d, files = fill("a", length(d))), native = (mod = FakeNative, store = nothing), file_climatology = clim_file)
+    @test_throws ArgumentError bad(Date[])
+    e = try bad([Date(2020, 1, 2), Date(2020, 1, 1)]); nothing catch err; err end; @test e isa ArgumentError && occursin("not sorted", e.msg)
+    e = try bad([Date(2020, 1, 1), Date(2020, 1, 1)]); nothing catch err; err end; @test e isa ArgumentError && occursin("duplicate", e.msg)
 end
 
 @testset "climatology" begin
@@ -209,7 +236,7 @@ end
     @test r.ok && isempty(r.message) && isempty(r.title)
     @test r.xy == (205.125, 25.125); @test isempty(r.box)                               # marker at the cell centre
     @test r.series.sst == Float64.(11:15); @test length(r.series.tx) == 5
-    @test r.series.tx[1] ≈ 1982 + (364 - 1) / 365.25; @test r.series.tx[3] ≈ 1983 + 0 / 365.25      # decimal years across a year end
+    @test r.series.tx[1] ≈ 1982 + (364 - 1) / 365; @test r.series.tx[3] ≈ 1983 + 0 / 365      # decimal years across a year end (S2b: the actual year length, 365 days in 1982)
     @test r.series.an == fill(1.0, 5); @test r.series.high == fill(0.5, 5)
     @test r.place == "Native 0.25° cell at centre (205.125°E, 25.125°N)"
     @test r.head == "Requested (205.1°E, 25.2°N); series is the native OISST 0.25° cell centre (205.125°E, 25.125°N), 1982-12-30 to 1983-01-03: "
@@ -278,7 +305,7 @@ end
     @test r.ok && isempty(r.message) && isempty(r.title)
     @test r.xy === nothing; @test isempty(r.box)                                           # the selected point does not move
     @test r.series.sst == Float64.(21:25); @test length(r.series.tx) == 5
-    @test r.series.tx[1] ≈ 1982 + (364 - 1) / 365.25
+    @test r.series.tx[1] ≈ 1982 + (364 - 1) / 365
     @test r.series.an == fill(1.0, 5) && r.series.high == fill(0.5, 5); @test calc_calls[] == n0 + 1
     @test all(x -> x isa Vector{Float64}, (r.series.tx, r.series.sst, r.series.an, r.series.high))
     @test r.region.cells == 6 && r.region.n_valid == fill(6, 5) && r.region.anomaly

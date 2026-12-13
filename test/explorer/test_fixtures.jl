@@ -107,15 +107,15 @@ end
 """
     app_kwargs(; store = true, mode = :local, out = mktempdir(), env = Dict("OISST_PATH" => "/fake/data")) -> NamedTuple
 
-The arguments of `build_explorer` except `jld2`. `store = false`: no Zarr store (the map comes from the files, the series is the box mean); `mode` is `:local` or `:demo`
+The arguments of `build_explorer` except `jld2`. `dates` and `step` give the record another time axis (a monthly one, for the words tests): `dates` needs at least 6 entries (the fake store has the first 6). `store = false`: no Zarr store (the map comes from the files, the series is the box mean); `mode` is `:local` or `:demo`
 (what `oisst_source.jl` would report). The output folder is `out/exports`, which is not created.
 """
-function app_kwargs(; store = true, mode = :local, out = mktempdir(), env = Dict("OISST_PATH" => "/fake/data"))
-    days = (dates = DAYS, files = ["f$(k).nc" for k in 1:length(DAYS)], preliminary = falses(length(DAYS)))
-    native = (mod = FakeNativeApp, store = store ? StoreApp(DAYS[1:6]) : nothing, dir = "", aligned = true,
+function app_kwargs(; store = true, mode = :local, out = mktempdir(), env = Dict("OISST_PATH" => "/fake/data"), dates = DAYS, step = Day(1))
+    days = (dates = dates, files = ["f$(k).nc" for k in 1:length(dates)], preliminary = falses(length(dates)))
+    native = (mod = FakeNativeApp, store = store ? StoreApp(dates[1:6]) : nothing, dir = "", aligned = true,
               error = store ? "" : "no readable Zarr store folder")
     data = OISSTAdapterData(; days = days, native = native, file_climatology = climatology_file(), list = nothing, gdf = nothing,
-                            calc = fake_calc, box_series = fake_box, map_data = fake_map_data)
+                            calc = fake_calc, box_series = fake_box, map_data = fake_map_data, step = step)
     return (; days, adapter = (mod = OISSTAdapter, data = data), native, source = (mode = mode, zarr_dir = store ? "/fake/zarr" : nothing, message = ""),
             input_path = "/fake/data", output_request = (dir = joinpath(out, "exports"), chosen_by = "test"), protected_dirs = String["/fake/data"],
             version = "test", env = env)

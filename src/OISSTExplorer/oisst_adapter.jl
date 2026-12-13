@@ -16,13 +16,14 @@
 module OISSTAdapter
 
 using Dates
+import ...Climatology.TimeAxes: TimeAxis, Gregorian, decimal_year
 import ...Climatology: SST_FILES, SST_coarse_grain, SST_timeseries   # three dots: OISSTAdapter -> OISSTExplorer -> Climatology (the package being loaded)
 
-export OISSTAdapterData, map_sources, map_check, map_field, zarr_clamp, zarr_coverage, newer_file_days, start_index, clim_month, clim_weights, clim_field, point_series_sources, point_series,
+export OISSTAdapterData, time_axis, map_sources, map_check, map_field, zarr_clamp, zarr_coverage, newer_file_days, start_index, clim_month, clim_weights, clim_field, point_series_sources, point_series,
        region_series_check, region_series, REGION_MAX_CELLS, snapshot_meta
 
 """
-    OISSTAdapterData(; days, native, file_climatology, list = nothing, gdf = nothing, calc, box_series, map_data)
+    OISSTAdapterData(; days, native, file_climatology, list = nothing, gdf = nothing, calc, box_series, map_data, step = Day(1))
 
 `days` is the result of `SST_FILES.local_days` (fields `dates` and `files`), `native` is the description
 of the Zarr store (`mod`, `store`, `aligned`; `store === nothing` when it could not be opened) and `file_climatology`
@@ -33,9 +34,14 @@ table, both only needed by `point_series`.
 The three keyword functions are the Climatology.jl entry points the adapter calls, named so that tests can pass
 fakes in (nothing in Climatology is ever redefined): `calc(series_or_key, list; gdf)` (climatology, anomaly, 90th
 percentile), `box_series(lon, lat, gdf)` and `map_data(; variable, file, file_climatology)`.
+
+The time axis of the files is built once, here, from `days.dates` (see [`time_axis`](@ref)): a `TimeAxes.TimeAxis` with the declared step `step` (`Day(1)`: OISST is daily; the keyword is there so that a test, or a later dataset, can declare another), so that
+days missing from the record are gaps and not an error. The dates must be sorted and unique, as `SST_FILES.local_days` gives them; an `ArgumentError` says so otherwise.
+The `preliminary` flags stay in `days`.
 """
 struct OISSTAdapterData{D,N}
     days::D
+    axis::TimeAxis                       # `Date` stamps for OISST; the type is not narrowed so that a test can build the figure over an hourly (`DateTime`) axis and read its words
     native::N
     file_climatology::String
     clim::Dict{Int,Matrix{Float32}}      # month => climatology, read once per month
@@ -46,8 +52,21 @@ struct OISSTAdapterData{D,N}
     map_data::Any
 end
 OISSTAdapterData(; days, native, file_climatology, list = nothing, gdf = nothing,
-                 calc = SST_timeseries.calc, box_series = SST_coarse_grain.point_series, map_data = SST_FILES.map_data) =
-    OISSTAdapterData(days, native, String(file_climatology), Dict{Int,Matrix{Float32}}(), list, gdf, calc, box_series, map_data)
+                 calc = SST_timeseries.calc, box_series = SST_coarse_grain.point_series, map_data = SST_FILES.map_data, step = Day(1)) =
+    OISSTAdapterData(days, files_axis(days.dates, step), native, String(file_climatology), Dict{Int,Matrix{Float32}}(), list, gdf, calc, box_series, map_data)
+
+# The dates come from the file names (`oisst-avhrr-v02r01.YYYYMMDD.nc`), parsed by `SST_FILES.local_days`: not decoded from a time variable (so not `:decoded`) and
+# not assumed. `:raw_plus_descriptor` is the closest of the three values: the raw text of the name plus a descriptor (the pattern). The source text says so.
+files_axis(dates, step) = TimeAxis(dates; step = step, provenance = :raw_plus_descriptor,
+                             source = "dates parsed from the file names oisst-avhrr-v02r01.YYYYMMDD.nc (SST_FILES.local_days)")
+
+"""
+    time_axis(a::OISSTAdapterData) -> TimeAxes.TimeAxis
+
+The time axis of the OISST files (the days the slider runs over), built once when `a` was made: the stamps are the sorted `days.dates`, the step is the declared
+`Day(1)`, and days missing from the record are `gaps(axis)`. This is not the Zarr axis (`a.native.store.dates`), which is kept apart.
+"""
+time_axis(a::OISSTAdapterData) = a.axis
 
 # Zarr first (and the start-up default) when the store opened, else the NetCDF files only.
 map_sources(a::OISSTAdapterData) = a.native.store === nothing ? [:files] : [:zarr, :files]
@@ -277,7 +296,7 @@ function native_point_series(a::OISSTAdapterData, lon, lat0)
             message = "$req_str; $cell_str has no valid SST at any date (land or masked). Choose an ocean location.")
     end
     dts = nat.store.dates
-    tx = year.(dts) .+ (dayofyear.(dts) .- 1) ./ 365.25
+    tx = decimal_year.(dts)
     # SST_timeseries.calc gives the climatology, the anomaly and the 90th-percentile threshold (`high`). It needs a
     # complete series (OISST cells are either all valid or all land) aligned with the file list.
     ts = nat.aligned && !any(isnan, y) ? a.calc(Float64.(y), a.list) : nothing
@@ -344,7 +363,7 @@ function region_series(a::OISSTAdapterData, mask; progress = nothing)
     end
     nvmin, nvmax = extrema(r.n_valid)
     constant = nvmin == nvmax && nvmin > 0
-    tx = year.(dts) .+ (dayofyear.(dts) .- 1) ./ 365.25
+    tx = decimal_year.(dts)
     ts = constant && nat.aligned && !any(isnan, r.sst) ? a.calc(Float64.(r.sst), a.list) : nothing
     why = ts !== nothing ? "" :
           !constant ? "(anomaly not computed: the number of valid cells changes from $nvmin to $nvmax over the record) " :
@@ -375,7 +394,7 @@ function snapshot_meta(a::OISSTAdapterData, series_source, map_source, series_ki
         series_kind = string(series_kind), series_source = string(series_source), map_source = string(map_source),
         native_store_open = a.native.store !== nothing,
         record_first_day = isempty(dts) ? "" : string(first(dts)), record_last_day = isempty(dts) ? "" : string(last(dts)),
-        series_time = "tx = decimal year, year + (dayofyear - 1) / 365.25")
+        series_time = "tx = decimal year, year + (dayofyear - 1) / daysinyear(year)")
 end
 
 # 10 degree box mean of the coarse-grained table (anomaly and marine extremes available).
@@ -390,7 +409,7 @@ function box_point_series(a::OISSTAdapterData, lon, lat0)
     box = collect(zip(Float64.(p.lon .+ h .* [-1, 1, 1, -1, -1]), Float64.(p.lat .+ h .* [-1, -1, 1, 1, -1])))
     ts = a.calc(p.cell, a.list; gdf = a.gdf)
     ok = ts !== nothing && length(ts.sst) == length(p.time)
-    tx = year.(p.time) .+ (dayofyear.(p.time) .- 1) ./ 365.25
+    tx = decimal_year.(p.time)
     return _result(; ok = true, xy = xy, box = box,
         place = "$(p.metadata.dlon)°×$(p.metadata.dlon)° box mean, centre ($(p.lon)°E, $(p.lat)°N)",
         head = "Requested ($(round(lon; digits = 2))°E, $(round(lat0; digits = 2))°N); series is the 10°×10° box mean for the cell centred at ($(p.lon)°E, $(p.lat)°N): ",

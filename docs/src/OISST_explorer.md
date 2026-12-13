@@ -166,8 +166,9 @@ one `Polygon` feature, longitude and latitude in degrees (WGS84), longitudes wra
 It needs the same polygon as the polygon mean (closed, 3 or more vertices, inside the map, not crossing itself); otherwise nothing is written and the status line and *Activity* say why.
 The vertices are the ones you clicked, not the grid cells inside. There is no reader in the app yet: load the file in any GIS tool or with the `GeoJSON` package.
 
-The snapshot is a plain JLD2 file (series, map, selection, polygon, display settings, and a `meta` section with `schema_version = 1`
+The snapshot is a plain JLD2 file (series, map, selection, polygon, display settings, and a `meta` section with `schema_version = 2`
 and the provenance); read it with `JLD2.load(file, "meta")`. There is no reader function in the package.
+Schema 2 changed the series time `series["tx"]` (decimal years) from `year + (dayofyear - 1) / 365.25` to `year + (dayofyear - 1) / daysinyear(year)`: a point moves by up to 0.75 day (earlier in leap years), and no data value changes. `meta["series_time"]` says which formula a file used; a schema-1 file keeps the old one.
 
 ## [Making a native Zarr store](@id OISST-Explorer-zarr-store)
 

@@ -16,6 +16,7 @@ makedocs(;
         "Guide" => "Guide.md",
         "Examples" => "examples.md",
         "ECCO" => "ECCO.md",
+        "ECCO Explorer" => "ECCO_explorer.md",
         "SST" => "SST.md",
         "OISST Explorer" => "OISST_explorer.md",
         "API" => "API.md",
@@ -30,7 +31,7 @@ authors="JuliaOcean <gforget@mit.edu>",
 
 Climatology.CBIOMESclim_download()
 Climatology.ECCOdiags_add("release2")
-Climatology.ECCOdiags_add("OCCA2HR1")
+ecco_occa_path = Climatology.ECCOdiags_add("OCCA2HR1")      # the folder the ECCO Explorer preview reads (docs/ECCO_explorer_plot.jl)
 
 withenv(MeshArrays.interpolation_setup,"DATADEPS_ALWAYS_ACCEPT"=>true)
 earth_jpg=joinpath(MeshArrays.mydatadep("basemap_jpg1"),
@@ -65,6 +66,7 @@ for i in lst
 end
 
 include("OISST_explorer_plot.jl")
+include("ECCO_explorer_plot.jl")
 
 deploydocs(;
     repo="github.com/JuliaOcean/Climatology.jl",

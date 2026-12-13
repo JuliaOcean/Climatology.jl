@@ -145,7 +145,7 @@ println("  figure built in $(round(time() - t0; digits = 1)) s: $(length(r.days.
         jf = pick("oisst_data_")
         ks = JLD2.jldopen(f -> collect(keys(f)), jf)
         @test all(in(ks), ["meta", "map", "series", "selection", "display", "cursor"]) && issubset(Set(ks), Set(["meta", "map", "series", "selection", "display", "cursor", "polygon"]))
-        meta = JLD2.load(jf, "meta"); @test meta["schema_version"] == 1 && haskey(meta, "provenance")
+        meta = JLD2.load(jf, "meta"); @test meta["schema_version"] == 2 && haskey(meta, "provenance")
         @test length(JLD2.load(jf, "series")["tx"]) == length(r.native.store.dates)
         @test map(vis, blks) == vis0 && fig.layout.colsizes == cols0                  # the layout is back after both dashboard saves
     end
