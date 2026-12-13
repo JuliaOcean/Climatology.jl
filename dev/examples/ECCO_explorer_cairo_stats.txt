@@ -1,0 +1,23 @@
+Details
+=======
+Solution: OCCA2HR1
+Folder: ~/.julia/scra…/datadeps/OCCA2HR1-stdiags (read only)
+Product: THETA_k01, Potential Temperature (degree C) at level 01
+Statistic: climatological mean
+Grid: 720 x 360, 0.5° steps, longitudes signed (-180 to 180)
+Map centre: 160°W (edge 20°E)
+Request: 30°W, 40°N
+Ocean cell: 30.5°W, 39.93°N (native grid cell nearest to the request)
+View: map of the climatology, and its seasonal cycle at one ocean cell; not a time series.
+Time axis: 12 monthly slots, climatology 1980-2024 (years taken from the solution name; the files do not store them); calendar months, file stamps not used; provenance: assumed
+Axis source: declared by the explorer: calendar months; the files carry no time label, record 1 is taken to be January, and the reference years are those of the solution name
+Records: 531 monthly records, 44 years and 3 months (not whole years)
+Stored mean and std: over all records of the solution.
+Jan to Mar have one more record than the other months, so the stored mean is a weighted average of the 12 monthly values.
+The stored std is the standard deviation of the full-length series, not of the 12 monthly values.
+Output folder: /tmp/jl_ikPe2W/exports (argument of build_ecco_explorer)
+Last export: none yet
+
+Activity (newest first)
+=======================
+No events yet.
