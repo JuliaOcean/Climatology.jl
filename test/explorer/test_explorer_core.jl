@@ -667,3 +667,44 @@ end
 @testset "missing_days_text: the count of missing days in the series sentence" begin
     @test missing_days_text(0) == "" && missing_days_text(1) == " (1 missing day)" && missing_days_text(2) == " (2 missing days)" && missing_days_text(365) == " (365 missing days)"
 end
+
+# S2a: the text functions take the words of the time step (`words`, from TimeAxes.unit_words); the default is the daily wording the app has always shown.
+@testset "unit words in the core text: daily default unchanged, hourly and monthly wordings" begin
+    U = Climatology.TimeAxes.unit_words
+    day, hour, month = U(Day(1)), U(Hour(1)), U(Month(1))
+    # the default is the daily text, the same as passing the daily words
+    @test play_speed_text(5.0, 1) == play_speed_text(5.0, 1; words = day) == "5 fps, 1 day per frame"
+    @test play_speed_text(5.0, 1; words = hour) == "5 fps, 1 hour per frame" && play_speed_text(2.5, 6; words = hour) == "2.5 fps, 6 hours per frame"
+    @test play_speed_text(5.0, 1; words = month) == "5 fps, 1 month per frame" && play_speed_text(5.0, 12; words = month) == "5 fps, 12 months per frame"
+    @test isequal(parse_play_speed("31"), parse_play_speed("31"; words = day))              # isequal: fps is NaN in an error, and NaN != NaN
+    @test occursin("then optionally days per frame (1 to 3650)", parse_play_speed("x").message)
+    @test occursin("then optionally hours per frame (1 to 3650)", parse_play_speed("x"; words = hour).message)
+    @test parse_play_speed("5, 2"; words = hour) == parse_play_speed("5, 2")                         # a good text parses the same
+    @test missing_days_text(1) == missing_days_text(1; words = day) == " (1 missing day)"
+    @test missing_days_text(3; words = hour) == " (3 missing hours)" && missing_days_text(1; words = hour) == " (1 missing hour)"
+    @test missing_days_text(2; words = month) == " (2 missing months)" && missing_days_text(0; words = hour) == ""
+    @test details_text() == details_text(; words = day)
+    @test occursin("Running mean: off (daily values)", details_text()) && occursin("Running mean: off (hourly values)", details_text(; words = hour))
+    @test occursin("Running mean: off (monthly values)", details_text(; words = month))
+    @test occursin("Running mean: 24 hours", details_text(; nday = 24, words = hour)) && occursin("Running mean: 7 days", details_text(; nday = 7))
+    @test density_note("daily values", "x", 5) == density_note("daily values", "x", 5; words = day)
+    @test occursin("5 valid days", density_note("daily values", "x", 5)) && occursin("5 valid hours", density_note("hourly values", "x", 5; words = hour))
+    @test occursin("12 valid months; red 25.0 %", density_note("monthly values", "x", 12; share = 0.25, words = month))
+    @test occursin("no valid data", density_note("hourly values", "x", 0; words = hour))
+    @test video_days(3, 3, 1) == video_days(3, 3, 1; words = day) && occursin("at least two days in the range", video_days(3, 3, 1).message)
+    @test occursin("at least two hours in the range", video_days(3, 3, 1; words = hour).message)
+    @test occursin("raise the days per frame in Speed", video_days(1, 4001, 1).message) && occursin("raise the hours per frame in Speed", video_days(1, 4001, 1; words = hour).message)
+    days = collect(Date(2000, 1, 1):Day(1):Date(2000, 12, 31))
+    @test resolve_range("2030, 2031", days).message == resolve_range("2030, 2031", days; words = day).message
+    @test startswith(resolve_range("2030, 2031", days).message, "Fewer than two days of data between")
+    @test startswith(resolve_range("2030, 2031", days; words = month).message, "Fewer than two months of data between")
+end
+
+# S2a: one definition of the series' decimal year (the legacy formula, kept so that no number moves in this step).
+@testset "decimal_year_legacy is the formula the series always used (dates_for_series)" begin
+    f(d) = year(d) + (dayofyear(d) - 1) / 365.25                                  # the old inline expression, written out
+    ds = collect(Date(1982, 1, 1):Day(1):Date(2026, 12, 31))
+    @test all(Climatology.TimeAxes.decimal_year_legacy(d) == f(d) for d in ds)     # bit-identical, for every OISST day
+    tx = Climatology.TimeAxes.decimal_year_legacy.(ds[1:30])
+    @test dates_for_series(tx, [ds[1:30]]) == ds[1:30] && dates_for_series(tx, [ds[2:31]]) == Date[]
+end

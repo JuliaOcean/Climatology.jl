@@ -17,6 +17,7 @@
 module ExplorerCore
 
 using Dates
+import ...Climatology.TimeAxes: decimal_year_legacy, unit_words   # three dots, as in oisst_adapter.jl; TimeAxes is included before OISSTExplorer
 
 export FRAME_CENTRE, FRAME_WEST, FRAME_EAST, parse_centre, PLAY_DEFAULT_TEXT, PLAY_MAX_FPS, PLAY_MAX_STEP, parse_play_speed, play_speed_text, play_next, MP4_MAX_FRAMES, video_days, frame_west, frame_east, edge_label, range_label, centre_label, reframe_polygon, data_to_display, display_to_data, display_path, display_order, to_display_order,
        from_display_order, mask_spans, wrap180, lon_label, lat_label, lon_ticks, lat_ticks, year_ticks,
@@ -175,10 +176,10 @@ Interpret the text of the Speed box: `fps` or `fps, step`, the number of frames 
 number of days between two frames (a whole number from 1 to $(PLAY_MAX_STEP); 1 when left out). Empty text or `default` means `$(PLAY_DEFAULT_TEXT)`. Commas, semicolons
 and spaces separate the two numbers. `kind` is `:ok`, or `:error` with `message` saying why (`fps` is `NaN` and `step` 0).
 """
-function parse_play_speed(txt)
+function parse_play_speed(txt; words = unit_words(Day(1)))
     t = lowercase(strip(string(txt)))
     bad = (kind = :error, fps = NaN, step = 0,
-           message = "Speed must be frames per second (more than 0, at most $(_num(PLAY_MAX_FPS))), then optionally days per frame (1 to $(PLAY_MAX_STEP)), e.g. 5 or 5, 7 (got \"$(strip(string(txt)))\").")
+           message = "Speed must be frames per second (more than 0, at most $(_num(PLAY_MAX_FPS))), then optionally $(words.many) per frame (1 to $(PLAY_MAX_STEP)), e.g. 5 or 5, 7 (got \"$(strip(string(txt)))\").")
     (isempty(t) || t == "default") && return (kind = :ok, fps = 5.0, step = 1, message = "")
     toks = split(t, r"[,;\s]+"; keepempty = false)
     length(toks) in (1, 2) || return bad
@@ -198,7 +199,7 @@ end
 
 The speed in words, shown under the Speed box so that the two numbers are never a guess: `"5 fps, 1 day per frame"`, `"2.5 fps, 7 days per frame"`.
 """
-play_speed_text(fps, step) = string(_num(fps), " fps, ", step, step == 1 ? " day" : " days", " per frame")
+play_speed_text(fps, step; words = unit_words(Day(1))) = string(_num(fps), " fps, ", step, " ", step == 1 ? words.one : words.many, " per frame")
 
 """
     play_next(current, step, range) -> (action, target)
@@ -224,13 +225,13 @@ const MP4_MAX_FRAMES = 3000
 The days (indices) of the MP4: the animation's own sequence, `lo`, `lo + step`, ... and always `hi` last (as `play_next` does), so a video and a Play show
 the same days. `ok` is false, with `message` saying what to change, when there are fewer than two days or more than `max_frames` frames.
 """
-function video_days(lo::Integer, hi::Integer, step::Integer; max_frames::Integer = MP4_MAX_FRAMES)
-    hi > lo || return (ok = false, days = Int[], message = "need at least two days in the range (the Dates range gives $(lo) to $(hi))")
+function video_days(lo::Integer, hi::Integer, step::Integer; max_frames::Integer = MP4_MAX_FRAMES, words = unit_words(Day(1)))
+    hi > lo || return (ok = false, days = Int[], message = "need at least two $(words.many) in the range (the Dates range gives $(lo) to $(hi))")
     days = collect(Int, lo:step:hi)
     last(days) == hi || push!(days, hi)
     n = length(days)
     n <= max_frames || return (ok = false, days = Int[],
-        message = "$(n) frames is more than the limit of $(max_frames): shorten the Dates range or raise the days per frame in Speed")
+        message = "$(n) frames is more than the limit of $(max_frames): shorten the Dates range or raise the $(words.many) per frame in Speed")
     return (ok = true, days = days, message = "")
 end
 
@@ -310,7 +311,7 @@ Interpret the date-range text against the sorted vector `days`. `kind` is `:full
 "off": the whole record), `:range` (`lo:hi` are indices into `days`, `message` is empty) or `:error` (nothing to
 change, `message` says why).
 """
-function resolve_range(txt, days)
+function resolve_range(txt, days; words = unit_words(Day(1)))
     t = lowercase(strip(txt))
     if isempty(t) || t in ("all", "full", "off")
         return (kind = :full, lo = 1, hi = length(days), message = "")
@@ -327,7 +328,7 @@ function resolve_range(txt, days)
     lo = searchsortedfirst(days, a); hi = searchsortedlast(days, b)
     if hi - lo < 1
         return (kind = :error, lo = 0, hi = 0,
-            message = "Fewer than two days of data between $a and $b (the data run $(first(days)) to $(last(days))); range not changed.")
+            message = "Fewer than two $(words.many) of data between $a and $b (the data run $(first(days)) to $(last(days))); range not changed.")
     end
     return (kind = :range, lo = lo, hi = hi, message = "")
 end
@@ -921,7 +922,7 @@ poly_log_event(prev_closed::Bool, closed::Bool, nverts::Integer) =
 
 The count of missing days for the series sentence: `""` for none, `" (1 missing day)"`, `" (N missing days)"`.
 """
-missing_days_text(n::Integer) = n <= 0 ? "" : n == 1 ? " (1 missing day)" : " ($n missing days)"
+missing_days_text(n::Integer; words = unit_words(Day(1))) = n <= 0 ? "" : n == 1 ? " (1 missing $(words.one))" : " ($n missing $(words.many))"
 
 """
     native_unavailable_text(mode, reason; path_chars = 40) -> String
@@ -1239,7 +1240,7 @@ inside the message `output_note`.
 function details_text(; mode = "", oisst_path_env = "", input_path = "", zarr_dir = nothing, zarr_coverage = nothing, map_source = "",
                       series_source = "", series_range = nothing,
                       nday = 1, map_variable = "", map_date = nothing, polygon_vertices = 0, polygon_closed = false, series = "",
-                      output_dir = "", output_note = "", last_export = "", provenance = "", path_chars = 40)
+                      output_dir = "", output_note = "", last_export = "", provenance = "", path_chars = 40, words = unit_words(Day(1)))
     P(p) = clip_path(tilde_path(p), path_chars)
     L = String[]
     src = mode == "local" ? "local OISST files (read only)" : mode == "demo" ? "temporary demo files, short_demo (a few recent days)" : "none"
@@ -1251,7 +1252,7 @@ function details_text(; mode = "", oisst_path_env = "", input_path = "", zarr_di
              (zarr_coverage === nothing ? "" : "; covers " * string(zarr_coverage[1]) * " to " * string(zarr_coverage[2])))
     rng = series_range === nothing ? "full record" : string(series_range[1], " to ", series_range[2])
     push!(L, "Time series: " * (isempty(series_source) ? "none yet" : series_source) * "; " * rng)
-    push!(L, "Running mean: " * (nday > 1 ? "$nday days" : "off (daily values)"))
+    push!(L, "Running mean: " * (nday > 1 ? "$nday $(words.many)" : "off ($(words.adjective) values)"))
     push!(L, "Map date: " * (map_date === nothing ? "no map yet" : string(map_date)) *
              (isempty(map_variable) ? "" : ", " * quantity_name(map_variable)))
     isempty(map_source) || push!(L, "Map: " * map_source *
@@ -1273,7 +1274,7 @@ of dates) that has the same length and reproduces every `tx` value, else an empt
 """
 function dates_for_series(tx, candidates)
     for c in candidates
-        length(c) == length(tx) && all(i -> abs(year(c[i]) + (dayofyear(c[i]) - 1) / 365.25 - tx[i]) < 1e-9, eachindex(tx)) && return collect(Date, c)
+        length(c) == length(tx) && all(i -> abs(decimal_year_legacy(c[i]) - tx[i]) < 1e-9, eachindex(tx)) && return collect(Date, c)
     end
     return Date[]
 end
@@ -1576,8 +1577,8 @@ The details of the density panel, one short line per fact: `extra` (e.g. "left a
 running mean"), the date range, then the number of valid values and, when classes are shown, the share of red days. Empty parts are left
 out; `n == 0` says "no valid data".
 """
-function density_note(smooth_text, range_text, n; share = nothing, extra = "")
-    cnt = n == 0 ? "no valid data" : "$n valid days" * (share === nothing || isnan(share) ? "" : "; red " * string(round(100 * share; digits = 1)) * " %")
+function density_note(smooth_text, range_text, n; share = nothing, extra = "", words = unit_words(Day(1)))
+    cnt = n == 0 ? "no valid data" : "$n valid $(words.many)" * (share === nothing || isnan(share) ? "" : "; red " * string(round(100 * share; digits = 1)) * " %")
     return join(filter(!isempty, [extra, smooth_text, range_text, cnt]), "\n")
 end
 
