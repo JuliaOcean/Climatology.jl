@@ -320,5 +320,119 @@ mkday(dir) = ECCOAdapterData(dir; solution = "x", P = fake_P(), axis = TA.Cyclic
         @test ECCOText.point_title(pl) == "T (u): no ocean cell near 90°W, 15°N"
         @test ECCOText.point_title((title = "T (u)", cell = (lon = -30.5, lat = 39.93), requested = (lon = -30.0, lat = 40.0))) == "T (u): seasonal cycle at 30.5°W, 39.93°N"
     end
-end
 
+    @testset "M4a: the Time axis line and Details, as plain text" begin
+        ax = TA.CyclicAxis(:month; reference = (Date(1992, 1, 1), Date(2017, 12, 31)))
+        @test ECCOText.time_axis_line(ax) == "Time axis: 12 monthly slots, climatology 1992-2017 (years taken from the solution name; the files do not store them); calendar months, file stamps not used; provenance: assumed"
+        @test ECCOText.time_axis_line(TA.CyclicAxis(:month)) == "Time axis: 12 monthly slots, climatology period not known; calendar months, file stamps not used; provenance: assumed"
+        @test ECCOText.time_axis_line(TA.CyclicAxis(:day)) == "Time axis: 366 daily slots, climatology period not known; calendar days, file stamps not used; provenance: assumed"
+        @test !occursin("do not store", ECCOText.time_axis_line(ax; provenance = :declared)) && occursin("provenance: declared", ECCOText.time_axis_line(ax; provenance = :declared))
+        @test ECCOText.record_text(312) == "312 monthly records, 26 whole years"
+        @test ECCOText.record_text(531) == "531 monthly records, 44 years and 3 months (not whole years)"
+        @test ECCOText.record_text(529) == "529 monthly records, 44 years and 1 month (not whole years)"
+        @test occursin("not known", ECCOText.record_text(nothing))
+        names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        kw = (solution = "ECCO4R4", folder = "/data/ECCO4R4-stdiags", product = (name = "THETA_k01", longname = "Potential Temperature (degree C) at level 01"), statistic = "mean", month = 1,
+              slot_names = names, grid = (nlon = 720, nlat = 360, step = 0.5, convention = :signed), centre = "160°W (edge 20°E)", request = (lon = -30.0, lat = 40.0),
+              point = (cell = (lon = -30.25, lat = 40.25),), axis = ax, provenance = :assumed, axis_source = "declared", records = 312, std_note = "STDNOTE")
+        t = ECCOText.details_text(; kw...)
+        L = split(t, '\n')
+        for want in ("Solution: ECCO4R4", "Folder: /data/ECCO4R4-stdiags (read only)", "Product: THETA_k01, Potential Temperature (degree C) at level 01", "Statistic: climatological mean",
+                     "Grid: 720 x 360, 0.5° steps, longitudes signed (-180 to 180)", "Request: 30°W, 40°N", "Ocean cell: 30.25°W, 40.25°N (native grid cell nearest to the request)",
+                     "Records: 312 monthly records, 26 whole years", "Stored mean and std: over all records of the solution.", "Axis source: declared", "STDNOTE")
+            @test want in L
+        end
+        @test any(startswith("Time axis: 12 monthly slots, climatology 1992-2017"), L) && any(l -> occursin("not a time series", l), L)
+        @test !any(l -> occursin("one more record", l), L)                                             # whole years: no weighting sentence
+        t2 = ECCOText.details_text(; kw..., records = 531)
+        @test occursin("Jan to Mar have one more record than the other months, so the stored mean is a weighted average", t2)
+        @test occursin("Jan has one more record", ECCOText.details_text(; kw..., records = 313)) && occursin("Jan to Feb have one more record", ECCOText.details_text(; kw..., records = 314))
+        @test occursin("Statistic: Jul climatology (one month of the climatology)", ECCOText.details_text(; kw..., statistic = "mon", month = 7))
+        @test occursin("Ocean cell: none (land)", ECCOText.details_text(; kw..., point = (cell = nothing,))) && occursin("Request: none yet", ECCOText.details_text(; kw..., request = nothing, point = nothing))
+        @test occursin("longitudes unsigned (0 to 360)", ECCOText.details_text(; kw..., grid = (nlon = 4, nlat = 2, step = 90.0, convention = :unsigned)))
+        @test occursin("not known", ECCOText.details_text(; kw..., records = nothing)) && !occursin("one more record", ECCOText.details_text(; kw..., records = nothing))
+        @test occursin("climatology period not known", ECCOText.details_text(; kw..., axis = TA.CyclicAxis(:month)))
+        long = "/very/long/path/" * "x"^80 * "/ECCO4R4-stdiags"
+        @test occursin("…", ECCOText.details_text(; kw..., folder = long)) && !occursin(long, ECCOText.details_text(; kw..., folder = long))         # a long folder is clipped, as in the OISST Details
+    end
+
+    @testset "M4a: the Details and Activity groups: one open at a time, nothing clipped, nothing rebuilt" begin
+        app = build_ecco_explorer(; adapter = mk(dir)); h = app.handles; fig = app.fig
+        colorbuffer(fig)
+        win_blocks(w) = [w.label, w.up, w.down, w.hint]
+        # at the start both are closed: their windows are not drawn and take no room
+        @test h.open_group[] === nothing && [b.label[] for b in h.group_btns] == ["▸ Details", "▸ Activity"]
+        @test !any(EM.block_visible, win_blocks(h.details_win)) && !any(EM.block_visible, win_blocks(h.activity_win))
+        @test h.details_win.label.height[] == 0 && h.activity_win.label.height[] == 0
+        nblocks = length(fig.content); id = objectid(fig)
+        for k in 1:2
+            h.group_btns[k].clicks[] += 1                                                       # a click on the header
+            colorbuffer(fig)
+            @test h.open_group[] == k && [b.label[] for b in h.group_btns] == [i == k ? "▾ " * n : "▸ " * n for (i, n) in enumerate(("Details", "Activity"))]
+            this, other = k == 1 ? (h.details_win, h.activity_win) : (h.activity_win, h.details_win)
+            @test all(EM.block_visible, win_blocks(this)) && !any(EM.block_visible, win_blocks(other))         # one open at a time
+            @test this.label.height[] == this.height && other.label.height[] == 0
+            blocks = vcat(win_blocks(this), h.group_btns, [app.ax_map, app.ax_season, h.cbar, h.product_menu, h.stat_menu, h.cmap_menu, h.centre_box, h.loc_box])
+            @test in_canvas(fig, blocks)                                                       # the open group lies inside the canvas
+            cb = h.controls.layoutobservables.computedbbox[]
+            @test cb.origin[2] >= -0.5 && cb.origin[2] + cb.widths[2] <= size(fig.scene)[2] + 0.5
+            mb = app.ax_map.layoutobservables.computedbbox[]
+            @test cb.origin[2] + cb.widths[2] <= size(fig.scene)[2] + 0.5 && cb.origin[2] >= mb.origin[2] - app.ax_map.layoutobservables.protrusions[].bottom - 150   # the column does not run into the seasonal panel's title
+        end
+        h.group_btns[2].clicks[] += 1                                                           # a second click closes it
+        @test h.open_group[] === nothing && !any(EM.block_visible, win_blocks(h.activity_win)) && h.activity_win.label.height[] == 0
+        @test objectid(fig) == id && length(fig.content) == nblocks
+    end
+
+    @testset "M4a: Details follows the product, the statistic, the month, the request and the centre, in place" begin
+        app = build_ecco_explorer(; adapter = mk(dir; records = 531), product = "THETA_k01"); h = app.handles; fig = app.fig
+        d() = h.details_text[]
+        @test occursin("Product: THETA_k01, Potential Temperature", d()) && occursin("Statistic: climatological mean", d()) && occursin("Request: 30°W, 40°N", d())
+        @test occursin("Ocean cell: 30°W, 45°N", d()) && occursin("531 monthly records, 44 years and 3 months", d()) && occursin("Jan to Mar have one more record", d())
+        @test occursin("climatology 1992-2017 (years taken from the solution name", d()) && occursin("Folder: ", d()) && occursin("Solution: ECCO4R4", d())
+        h.product_menu.i_selected[] = 2
+        @test occursin("Product: SSH, Free Surface Height (m)", d())
+        h.stat_menu.i_selected[] = 3; h.month_menu.i_selected[] = 7
+        @test occursin("Statistic: Jul climatology", d())
+        h.stat_menu.i_selected[] = 2
+        @test occursin("Statistic: standard deviation", d())
+        h.select_at!(150.0, -15.0)
+        @test occursin("Request: 150°E, 15°S", d()) && occursin("Ocean cell: 150°E, 15°S", d())
+        h.select_at!(-90.0, 15.0)                                                               # land
+        @test occursin("Request: 90°W, 15°N", d()) && occursin("Ocean cell: none (land)", d())
+        h.set_centre!(20.0)
+        @test occursin("Map centre: 20°E (edge 160°W)", d())
+        # the shown window holds the text, and a long text can be scrolled
+        h.group_btns[1].clicks[] += 1; colorbuffer(fig)
+        @test h.details_win.label.text[] isa String && occursin("Solution: ECCO4R4", h.details_win.label.text[])
+        # the record count came from the adapter once, not at every change; with no count the text says so
+        @test h.nrec == 531
+        @test occursin("number of records not known", build_ecco_explorer(; adapter = mk(dir; records = nothing)).handles.details_text[])
+        # a failing record reader is a warning in Activity, not a crash
+        bad = build_ecco_explorer(; adapter = mk(dir; record_reader = _ -> error("boom"))).handles
+        @test bad.nrec === nothing && any(e -> e.severity === :warning && occursin("Record count not read", e.message), bad.activity[])
+        # a 366-slot axis: no month wording, no weighting sentence
+        t = build_ecco_explorer(; adapter = mkday(dir)).handles.details_text[]
+        axis_line = first(filter(l -> startswith(l, "Time axis:"), split(t, '\n')))
+        @test occursin("366 daily slots", axis_line) && !occursin("month", axis_line)
+    end
+
+    @testset "M4a: Activity shows what happened, newest first" begin
+        app = build_ecco_explorer(; adapter = mk(dir)); h = app.handles
+        @test h.activity_lines_obs[] == ["No events yet."]
+        h.select_at!(150.0, -15.0)
+        h.select_at!(-90.0, 15.0)                                                               # land
+        h.select_at!(0.0, 123.0)                                                                # refused: a warning
+        h.set_centre!(20.0)
+        L = h.activity_lines_obs[]
+        @test occursin("Map centred on", L[1]) && occursin("Location must be", L[2]) && occursin("Land at", join(L[3:end], " ")) && occursin("Seasonal cycle at the ocean cell", join(L, " "))
+        @test findfirst(l -> occursin("Land at", l), L) < findfirst(l -> occursin("Seasonal cycle at the ocean cell", l), L)       # newest first
+        h.group_btns[2].clicks[] += 1; colorbuffer(app.fig)
+        @test occursin("Map centred on", h.activity_win.label.text[]) && h.activity_win.offset[] == 0
+        h.activity_win.offset[] = 3
+        h.log_activity!(:info, "a new entry")
+        @test h.activity_win.offset[] == 0 && occursin("a new entry", h.activity_win.label.text[])         # a new entry brings the window back to the top
+        for k in 1:60; h.log_activity!(:info, "entry $k"); end
+        @test length(h.activity[]) == 50                                                          # the log is capped by ExplorerCore
+    end
+end

@@ -15,10 +15,10 @@ module ECCOAdapter
 
 using Dates
 import ...Climatology.TimeAxes: CyclicAxis
-import ...Climatology: ECCOdiag, ECCO_procs   # three dots: ECCOAdapter -> ECCOExplorer -> Climatology (the package being loaded)
+import ...Climatology: ECCOdiag, ECCO_procs, load   # three dots: ECCOAdapter -> ECCOExplorer -> Climatology (the package being loaded)
 
 export ECCOAdapterData, ECCO_STD_NOTE, STATISTICS, DEFAULT_PRODUCT, time_axis, axis_provenance, axis_source, products, default_product, map_field, point, slot_labels, lon_convention, grid,
-       solution_of, reference_years
+       solution_of, reference_years, record_count, RECORD_PRODUCT
 
 "The sentence to keep wherever a standard-deviation band is shown."
 const ECCO_STD_NOTE = "The stored std is the standard deviation of the full-length series, not of the 12 monthly values."
@@ -49,6 +49,7 @@ struct ECCOAdapterData
     map_data::Any
     point_series::Any
     nearest::Any
+    record_reader::Any                   # folder -> number of records of the stored series, or nothing (see `record_count`)
 end
 
 "The solution name of a folder: its name without `-stdiags` (`.../ECCO4R4-stdiags` gives `\"ECCO4R4\"`)."
@@ -80,14 +81,22 @@ function check_parameters(P)
     return P
 end
 
+"The series whose length is the record count of the solution: the global mean temperature, one value per month of the record (read from one small file, `THETA_glo3d/glo3d.jld2`)."
+const RECORD_PRODUCT = "THETA_glo3d"
+
+function default_record_reader(folder)
+    isfile(joinpath(folder, RECORD_PRODUCT, "glo3d.jld2")) || return nothing
+    return length(load(ECCOdiag(path = folder, name = RECORD_PRODUCT)))
+end
+
 function ECCOAdapterData(folder::AbstractString; solution = solution_of(folder), P = nothing, axis = nothing,
                          load_parameters = ECCO_procs.parameters, map_data = ECCO_procs.ECCO_map_data,
-                         point_series = ECCO_procs.map_point_series, nearest = ECCO_procs.nearest_wet_cell)
+                         point_series = ECCO_procs.map_point_series, nearest = ECCO_procs.nearest_wet_cell, record_reader = default_record_reader)
     dir = abspath(expanduser(String(folder)))
     isdir(dir) || error("ECCO diagnostics folder not found: $dir. The explorer reads a folder that already exists on disk and downloads nothing.")
     PP = check_parameters(P === nothing ? load_parameters(; path = dir) : P)
     ax = axis === nothing ? month_axis(String(solution)) : axis
-    return ECCOAdapterData(dir, String(solution), PP, ax, :assumed, AXIS_SOURCE, map_data, point_series, nearest)
+    return ECCOAdapterData(dir, String(solution), PP, ax, :assumed, AXIS_SOURCE, map_data, point_series, nearest, record_reader)
 end
 
 """
@@ -100,6 +109,20 @@ The axis of the stored months, how its facts are known (`:assumed`: nothing was 
 time_axis(a::ECCOAdapterData) = a.axis
 axis_provenance(a::ECCOAdapterData) = a.provenance
 axis_source(a::ECCOAdapterData) = a.axis_source
+
+"""
+    record_count(a) -> Union{Nothing,Int}
+
+The number of monthly records the stored series of the solution hold (312 for ECCO4R4: 26 whole years; 531 for OCCA2HR1: 44 years and 3 months), read from the length of one
+small series file (`THETA_glo3d/glo3d.jld2`, read only), or `nothing` when the folder has no such file. The climatology files do not store it. It explains the stored mean
+(a mean over all records, which for a record that is not whole years is not the plain average of the 12 months). The reader is the keyword `record_reader` of the constructor.
+"""
+function record_count(a::ECCOAdapterData)
+    n = a.record_reader(a.folder)
+    n === nothing && return nothing
+    n isa Integer && n >= 0 || error("record_count: the reader gave $(repr(n)), not a count")
+    return Int(n)
+end
 
 """
     slot_labels(axis; short = true) -> Vector{String}

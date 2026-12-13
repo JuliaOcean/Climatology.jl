@@ -6,7 +6,8 @@
 # What the seasonal panel is: the 12 slots of a `TimeAxes.CyclicAxis`, taken from the adapter. Nothing here hard-codes 12 or the letters J to D: the count, the names and the words
 # ("month") come from the axis. It is a cycle, not a time series: no date slider, no running mean, no Play. Those belong to a `TimeAxis` and are not built here.
 #
-# M2 is the figure and the programmatic selection (`select_at!`); the clicks, the Select point / Accept buttons and the typed location are M3, the exports and the Details text are M4.
+# M2 is the figure and the programmatic selection (`select_at!`); the clicks, the Select point / Accept buttons and the typed location are M3; Details and Activity (two accordion groups under
+# the controls, M4a) come next, and the exports are M4b.
 module ECCOApp
 
 import ..Makie   # the extension module's `using Makie` (the caller's `using WGLMakie` / `using CairoMakie` is what loads the extension)
@@ -239,6 +240,63 @@ function build_ecco_explorer(; adapter, product = nothing, statistic = "mean", m
     end
     explorer_makie.commit_on_blur!(fig, loc_box, go_to_location!)
 
+    # ---- Details and Activity (M4a): two accordion groups under the controls, one open at a time, a closed group takes no room ----
+    # Each is a header button and a scrolling window (`add_scroll_text!`: NLINES lines of at most TEXT_PX pixels and a strip with the buttons and a hint). The column sits beside a map row of
+    # about 400 px, so the windows are shorter than the OISST ones (18 lines); the number was chosen by measurement (test_ecco_app.jl checks that the column stays inside the figure).
+    GROUP_NAMES = ("Details", "Activity")
+    NLINES = 11
+    PANEL_W = LABEL_W + WIDGET_W + 6
+    group_grids = GridLayout[]; group_bodies = GridLayout[]; group_btns = Makie.Button[]
+    for (k, name) in enumerate(GROUP_NAMES)
+        gg = GridLayout(controls[10 + k, 1:2]; halign = :left, tellwidth = false)
+        push!(group_btns, Makie.Button(gg[1, 1]; label = "▸ " * name, fontsize = fs, height = 16, width = PANEL_W, padding = (4, 2, 0, 0), halign = :left))
+        push!(group_bodies, GridLayout(gg[2, 1]; halign = :left))
+        push!(group_grids, gg)
+    end
+    details_text = Observable("")
+    details_lines = lift(t -> explorer_core.wrap_px(t, explorer_core.TEXT_PX, explorer_core.TEXT_FS), details_text)
+    activity_lines_obs = lift(l -> explorer_core.activity_lines_px(l), activity)             # the whole log, newest first, as lines filled to the window width
+    details_win = explorer_makie.add_scroll_text!(group_bodies[1], details_lines; nlines = NLINES)
+    activity_win = explorer_makie.add_scroll_text!(group_bodies[2], activity_lines_obs; nlines = NLINES)
+    on(_ -> (activity_win.offset[] = 0), activity)                                             # a new entry shows at the top
+    for gb in group_bodies; rowsize!(gb, 1, Fixed(details_win.height)); rowsize!(gb, 2, Fixed(16)); rowgap!(gb, 2); end
+    body_h = details_win.height + 2 + 16
+    body_blocks = [explorer_makie.blocks_of(gb) for gb in group_bodies]
+    # A closed group's blocks are hidden and get size 0 (a hidden block still receives mouse events, and a block of zero height keeps no room); the sizes are put back when it opens
+    sizes0 = Dict(b => (b.width[], b.height[]) for bl in body_blocks for b in bl)
+    open_group = Observable{Union{Nothing,Int}}(nothing)
+    on(open_group) do k
+        for i in eachindex(GROUP_NAMES)
+            op = k == i
+            group_btns[i].label[] = (op ? "▾ " : "▸ ") * GROUP_NAMES[i]
+            for b in body_blocks[i]
+                explorer_makie.set_block_visible!(b, op)
+                w, h_ = op ? sizes0[b] : (0, 0)
+                b.width[] = w; b.height[] = h_
+            end
+            rowsize!(group_grids[i], 2, Fixed(op ? body_h : 0)); rowgap!(group_grids[i], 1, op ? 2 : 0)
+            rowsize!(controls, 10 + i, Fixed(16 + (op ? 2 + body_h : 0)))
+        end
+    end
+    for i in eachindex(GROUP_NAMES)
+        on(_ -> (open_group[] = open_group[] == i ? nothing : i), group_btns[i].clicks)
+    end
+    open_group[] = nothing                                                                    # sets the sizes of the closed groups
+    rowgap!(controls, 3)
+
+    # the Details text: a function of the state (ECCOText.details_text); it follows the product, the statistic, the month, the request, the point and the centre in place
+    nrec = try A.record_count(adapter) catch e; notice!(:warning, "Record count not read: " * first(sprint(showerror, e), 160)); nothing end
+    grid_info = (nlon = length(data_lon), nlat = length(map_lat), step = length(data_lon) > 1 ? abs(data_lon[2] - data_lon[1]) : NaN, convention = A.lon_convention(adapter))
+    function update_details!()
+        p = prods[product_sel[]]
+        details_text[] = T.details_text(; solution = adapter.solution, folder = adapter.folder, product = (name = p.name, longname = p.longname), statistic = stat_sel[], month = month_sel[],
+            slot_names = names_long, grid = grid_info, centre = explorer_core.centre_label(centre_obs[]), request = req_state[], point = point_obs[], axis = axis,
+            provenance = A.axis_provenance(adapter), axis_source = A.axis_source(adapter), records = nrec, std_note = A.ECCO_STD_NOTE)
+        return nothing
+    end
+    onany((args...) -> update_details!(), product_sel, stat_sel, month_sel, req_state, point_obs, centre_obs)
+    update_details!()
+
     # ---- controls to state ----
     on(product_menu.selection) do i
         i == product_sel[] && return nothing
@@ -301,7 +359,7 @@ function build_ecco_explorer(; adapter, product = nothing, statistic = "mean", m
     load_map!()
     select_at!(lon, lat; log = false)
 
-    handles = (; tools, loc_box, set_loc_text!, go_to_location!, pending_xy, g_sel, product_menu, stat_menu, month_menu, month_label, cmap_menu, centre = centre_obs, centre_box, set_centre!, apply_centre!, select_at!, load_map!, product_sel, stat_sel, month_sel,
+    handles = (; group_btns, open_group, details_text, details_win, activity_win, activity_lines_obs, update_details!, nrec, tools, loc_box, set_loc_text!, go_to_location!, pending_xy, g_sel, product_menu, stat_menu, month_menu, month_label, cmap_menu, centre = centre_obs, centre_box, set_centre!, apply_centre!, select_at!, load_map!, product_sel, stat_sel, month_sel,
                point_obs, req_state, req_xy, cell_xy, season_x, season_y, mean_y, month_mark, land_label, land_msg, map_status, activity, notice!, log_activity!, hm, cbar, frame_state,
                map_obs, cmap, names_short, names_long, axis, controls)
     return (; fig, ax_map, ax_season, handles)

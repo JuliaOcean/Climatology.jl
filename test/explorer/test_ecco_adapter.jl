@@ -27,6 +27,20 @@ include(joinpath(@__DIR__, "test_ecco_fixtures.jl"))   # the fakes (grid, produc
         @test_throws ErrorException ECCOAdapterData(f; P = fake_P())
     end
 
+    @testset "record_count: the length of one small series, nothing when there is none, and no write" begin
+        @test record_count(ECCOAdapterData(dir; solution = "x", P = fake_P(), record_reader = _ -> 531)) == 531
+        @test record_count(ECCOAdapterData(dir; solution = "x", P = fake_P(), record_reader = _ -> nothing)) === nothing
+        @test_throws ErrorException record_count(ECCOAdapterData(dir; solution = "x", P = fake_P(), record_reader = _ -> "many"))
+        seen = Ref("")
+        record_count(ECCOAdapterData(dir; solution = "x", P = fake_P(), record_reader = f -> (seen[] = f; 12)))
+        @test seen[] == abspath(dir)                                  # the reader is given the folder of the adapter
+        # the default reader: no THETA_glo3d file gives nothing (and no error, nothing created); a file gives its length
+        @test record_count(ECCOAdapterData(dir; solution = "x", P = fake_P())) === nothing && !ispath(joinpath(dir, RECORD_PRODUCT))
+        mkpath(joinpath(dir, RECORD_PRODUCT))
+        Climatology.JLD2.save_object(joinpath(dir, RECORD_PRODUCT, "glo3d.jld2"), collect(1.0:531.0))
+        @test record_count(ECCOAdapterData(dir; solution = "x", P = fake_P())) == 531
+    end
+
     @testset "the adapter source never calls anything that downloads" begin
         src = read(joinpath(pkgdir(Climatology), "src", "ECCOExplorer", "ecco_adapter.jl"), String)
         code = join(filter(l -> !startswith(strip(l), "#"), split(src, '\n')), '\n')       # comment lines may name the forbidden calls

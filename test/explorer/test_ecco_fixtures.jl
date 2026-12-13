@@ -36,5 +36,5 @@ end
 fake_series(n) = (X, cell) -> (month = 1:n, values = [10.0 + k + cell.i for k in 1:n], mean = 10.0 + (n + 1) / 2 + cell.i, std = 2.5,
                               cell = (f = cell.f, i = cell.i, j = cell.j, lon = cell.lon, lat = cell.lat), metadata = (path = X.path,))
 
-mk(dir; n = 12, kw...) = ECCOAdapterData(dir; solution = "ECCO4R4", P = fake_P(), map_data = fake_map_data, point_series = fake_series(n), nearest = fake_nearest, kw...)
+mk(dir; n = 12, records = 312, kw...) = ECCOAdapterData(dir; solution = "ECCO4R4", P = fake_P(), map_data = fake_map_data, point_series = fake_series(n), nearest = fake_nearest, record_reader = _ -> records, kw...)
 
