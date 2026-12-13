@@ -3,6 +3,7 @@
 
 - [Ocean State Estimates](ECCO_standard_plots.html) (➭ [code link](https://raw.githubusercontent.com/JuliaOcean/Climatology.jl/master/examples/ECCO/ECCO_standard_plots.jl)) : explore ocean transports, climate indices, subsurface temperature, and many more variables from full ocean state estimates (ECCO, OCCA). 
    - [ECCO explorer app.](ECCO_explorer.html), [code link](https://raw.githubusercontent.com/JuliaOcean/Climatology.jl/master/examples/apps/ECCO_explorer.jl) 
+   - ECCO explorer figure (Makie): the seasonal cycle of the standard-analysis climatology, built by the package function `Climatology.ECCOExplorer.define_ecco_explorer`; the docs show a rendered snapshot. How to run it, the controls, exports and limits: [ECCO Explorer](@ref).
 - [Sea Surface Temperature](sst_anomaly_notebook.html) (➭ [code link](https://raw.githubusercontent.com/JuliaOcean/Climatology.jl/master/examples/OISST/sst_anomaly_notebook.jl)) : plot global mean and regional sea surface temperature (NOAA's OISST).
    - [OISST explorer app.](OISST_explorer.html), [code link](https://raw.githubusercontent.com/JuliaOcean/Climatology.jl/master/examples/apps/OISST_explorer.jl) 
    - OISST explorer figure (Makie): built by the package function `Climatology.OISSTExplorer.define_explorer`; the docs show a rendered snapshot. How to run it, the controls, exports and limits: [OISST Explorer](@ref).
