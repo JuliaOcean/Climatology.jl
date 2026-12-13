@@ -316,6 +316,51 @@ ys(h) = [Float64(p[2]) for p in h.series_pts[]]
 n_new(h, n0) = length(h.activity[]) - n0
 newest(h, k = 2) = [e.message for e in first(h.activity[], k)]
 details_line(h, key) = only(filter(startswith(key), split(h.details_text[], "\n")))
+
+@testset "build_explorer: the words follow the axis' step (S3b): OISST is daily, a monthly record says months" begin
+    # daily (the default): every OISST text as before
+    h = build().handles
+    @test h.speed_box.placeholder[] == "fps, days/frame" && h.speed_hint.text[] == "5 fps, 1 day per frame" && details_line(h, "Running mean") == "Running mean: off (daily values)"
+    @test h.nday_menu.options[][1][1] == "off (daily values)" && h.nday_menu.options[][2][1] == "120 days"
+    # the same figure over a monthly record: 12 first-of-month stamps, a declared Month(1) step; every word comes from the axis
+    months = [Date(2020, m, 1) for m in 1:12]
+    app = build_explorer(; app_kwargs(; dates = months, step = Month(1))..., jld2 = Climatology.JLD2); hm = app.handles
+    @test hm.day_slider.range[] == 1:12
+    @test hm.speed_box.placeholder[] == "fps, months/frame" && hm.speed_hint.text[] == "5 fps, 1 month per frame"
+    @test hm.nday_menu.options[][1][1] == "off (monthly values)" && hm.nday_menu.options[][2][1] == "120 months"
+    @test details_line(hm, "Running mean") == "Running mean: off (monthly values)"
+    speed(txt) = (hm.speed_box.displayed_string[] = txt; hm.speed_box.stored_string[] = txt)
+    speed("2, 3"); @test hm.speed_hint.text[] == "2 fps, 3 months per frame"
+    n0 = length(hm.activity[]); speed("abc")                                             # a bad speed: the message names the unit
+    @test occursin("then optionally months per frame", hm.map_status[]) && !occursin("days", hm.map_status[])
+    hm.map_status[] = ""
+    hm.range_box.stored_string[] = "2020-12, 2020-12"                                    # a range of one month: refused, in months
+    @test startswith(hm.map_status[], "Fewer than two months of data between")
+    hm.range_box.stored_string[] = ""
+    hm.nday_menu.i_selected[] = 2; sleep(0.3)
+    @test details_line(hm, "Running mean") == "Running mean: 120 months"
+    # the OISST texts that are about files, not the axis, are untouched
+    @test any(m -> startswith(m, "Data source:"), [e.message for e in hm.activity[]])
+end
+
+@testset "build_explorer: an hourly (DateTime) axis gives the hourly words (S3b); only the words, not the maps" begin
+    # 12 hours, a declared Hour(1) step. The figure builds and every word comes from the axis. What does NOT work for DateTime yet is reading a map
+    # (the app's `map_shown`, the Dates box and the fake store are Date-typed): the first map read warns in Activity. That is S5 (ERA5), not this step.
+    hours = [DateTime(2020, 1, 28, k) for k in 0:11]
+    ah = build_explorer(; app_kwargs(; dates = hours, step = Hour(1))..., jld2 = Climatology.JLD2); hh = ah.handles
+    @test hh.day_slider.range[] == 1:12
+    @test hh.speed_box.placeholder[] == "fps, hours/frame" && hh.speed_hint.text[] == "5 fps, 1 hour per frame"
+    @test hh.nday_menu.options[][1][1] == "off (hourly values)" && hh.nday_menu.options[][2][1] == "120 hours"
+    @test details_line(hh, "Running mean") == "Running mean: off (hourly values)"
+    speed(txt) = (hh.speed_box.displayed_string[] = txt; hh.speed_box.stored_string[] = txt)
+    speed("30, 6"); @test hh.speed_hint.text[] == "30 fps, 6 hours per frame"
+    speed("abc"); @test occursin("then optionally hours per frame", hh.map_status[]) && !occursin("days", hh.map_status[])
+    hh.map_status[] = ""
+    hh.range_box.stored_string[] = "2020-01-28, 2020-01-28"                          # one instant: fewer than two steps, said in hours
+    @test startswith(hh.map_status[], "Fewer than two hours of data between")
+    # the daily default is not hard-wired: the same builder over a daily axis still says days (the first testset), and the words differ
+    @test hh.speed_hint.text[] != build().handles.speed_hint.text[]
+end
 acc_button(app) = only(filter(b -> b isa Makie.Button && b.label[] == "Accept", app.fig.content))
 
 @testset "series path: the native cell at the start, and a new selection" begin

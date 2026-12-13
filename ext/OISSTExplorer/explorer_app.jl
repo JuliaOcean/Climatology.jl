@@ -9,7 +9,7 @@ import ..Makie   # the extension module's `using Makie` (the caller's `using WGL
 using ..Makie
 using ..ExplorerCore
 using ..ExplorerMakie
-import Climatology.TimeAxes: decimal_year
+import Climatology.TimeAxes: decimal_year, unit_words
 import Climatology.OISSTExplorer: build_explorer   # the stub: the function below adds its method, it does not make a new function
 
 _num_frame(x) = (r = round(Float64(x); digits = 3); r == round(r) ? string(Int(round(r))) : string(r))   # -340, 20, 12.5
@@ -17,6 +17,7 @@ _num_frame(x) = (r = round(Float64(x); digits = 3); r == round(r) ? string(Int(r
 function build_explorer(; days, adapter, native, source, input_path, output_request, protected_dirs, jld2, version = "", env = ENV, centre = FRAME_CENTRE)
     oisst_adapter = adapter; oisst_source = source   # the names the body below uses
     oisst_axis = oisst_adapter.mod.time_axis(oisst_adapter.data)   # the time axis of the files, built once in the adapter data
+    words = unit_words(oisst_axis)                                 # (one, many, adjective) of the axis' step: "day", "days", "daily" for OISST; the step is declared, so a record with missing days still has it
     oisst_dates = oisst_axis.stamps                                # the day of each slider position (a sorted Vector{Date}); the `days` argument is no longer read here
     explorer_core = ExplorerCore; explorer_makie = ExplorerMakie
     # Layout: a landscape 2x2 dashboard, 1200 x 776, about 60 / 40 in width and in height.
@@ -67,7 +68,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     # Zarr coverage (strict sources): the map comes from the selected source only. Days after the end of the Zarr store exist only as NetCDF files.
     zarr_cov = oisst_adapter.mod.zarr_coverage(oisst_adapter.data)           # (first, last) date of the Zarr store, or nothing
     n_newer = oisst_adapter.mod.newer_file_days(oisst_adapter.data)
-    n_newer > 0 && log_activity!(:info, "Zarr store covers $(zarr_cov[1]) to $(zarr_cov[2]); $(n_newer) newer days exist only as NetCDF files.")
+    n_newer > 0 && log_activity!(:info, "Zarr store covers $(zarr_cov[1]) to $(zarr_cov[2]); $(n_newer) newer $(words.many) exist only as NetCDF files.")
     map_used = Observable(:none)   # the source the map on screen was read from (:zarr or :files), for Details and the provenance text
     # The four quantities have fixed names (explorer_core.NAME_*): no label calls two of them "SST anomaly".
     ANOM_YLABEL = explorer_core.NAME_ANOM_DAILY * "\n(degC, vs 1992–2011 mean)"          # two rows, so the label stays inside the panel
@@ -185,7 +186,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     Label(g_time[6, 1], "Cycle:"; fontsize = fs, halign = :right)
     cycle_toggle = Toggle(g_time[6, 2]; active = true, height = 14, width = 28, halign = :left)   # at the last day, go back to the first and keep playing
     Label(g_time[7, 1], "Speed:"; fontsize = fs, halign = :right)   # "frames per second, days per frame"
-    speed_box = Textbox(g_time[7, 2]; width = WIDGET_W, halign = :left, height = 18, fontsize = fs, textpadding = (6, 6, 4, 4), placeholder = "fps, days/frame",
+    speed_box = Textbox(g_time[7, 2]; width = WIDGET_W, halign = :left, height = 18, fontsize = fs, textpadding = (6, 6, 4, 4), placeholder = "fps, $(words.many)/frame",
         stored_string = explorer_core.PLAY_DEFAULT_TEXT, displayed_string = explorer_core.PLAY_DEFAULT_TEXT)
     playing = Observable(false)
     play_speed = Observable((fps = 5.0, step = 1))                  # what the speed box says now (always a valid pair)
@@ -195,7 +196,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     Label(g_disp[3, 1], "Marks:"; fontsize = fs, halign = :right)
     marks_toggle = Toggle(g_disp[3, 2]; active = true, height = 14, width = 28, halign = :left)
     marks_on = marks_toggle.active
-    speed_hint = Label(g_time[8, 2], lift(s -> explorer_core.play_speed_text(s.fps, s.step), play_speed); fontsize = 9, halign = :left, color = :gray40, tellwidth = false)
+    speed_hint = Label(g_time[8, 2], lift(s -> explorer_core.play_speed_text(s.fps, s.step; words = words), play_speed); fontsize = 9, halign = :left, color = :gray40, tellwidth = false)
     play_epoch = Ref(0)                                             # counts starts, so a task that was stopped cannot go on
     syncing_speed = Ref(false)
     speed_text(s) = string(_num_frame(s.fps), ", ", s.step)
@@ -206,7 +207,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
         syncing_speed[] = false
     end
     function apply_speed!(txt)       # a bad text changes nothing, says why, and the box goes back to the speed in use
-        r = explorer_core.parse_play_speed(txt)
+        r = explorer_core.parse_play_speed(txt; words = words)
         if r.kind === :ok
             play_speed[] = (fps = r.fps, step = r.step)
         else
@@ -251,14 +252,14 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
         end
         lo, hi, _ = play_bounds()
         if lo >= hi
-            notice!(:refusal, "Animation: fewer than two days to play ($(oisst_dates[lo]) to $(oisst_dates[hi])).")
+            notice!(:refusal, "Animation: fewer than two $(words.many) to play ($(oisst_dates[lo]) to $(oisst_dates[hi])).")
             return nothing
         end
         day_slider.value[] >= hi && set_close_to!(day_slider, lo)   # at the end: start from the first day of the range
         play_epoch[] += 1; epoch = play_epoch[]
         was_paused = resumable[]
         resumable[] = false; playing[] = true
-        log_activity!(:info, "Animation $(was_paused ? "resumed" : "started") at $(oisst_dates[day_slider.value[]]): $(explorer_core.play_speed_text(play_speed[].fps, play_speed[].step))")
+        log_activity!(:info, "Animation $(was_paused ? "resumed" : "started") at $(oisst_dates[day_slider.value[]]): $(explorer_core.play_speed_text(play_speed[].fps, play_speed[].step; words = words))")
         @async try
             while playing[] && play_epoch[] == epoch
                 t0 = time()
@@ -503,7 +504,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     Label(g_time[3, 1], "Running mean:"; fontsize = fs, halign = :right)
     nday_menu = Menu(g_time[3, 2]; fontsize = fs, height = hgt, width = WIDGET_W, halign = :left, textpadding = (4, 4, 2, 2),
         dropdown_arrow_size = 8, default = 1,
-        options = [("off (daily values)", 1), ("120 days", 120), ("1 year", 365), ("2 years", 730),
+        options = [("off ($(words.adjective) values)", 1), ("120 $(words.many)", 120), ("1 year", 365), ("2 years", 730),
                    ("3 years", 1095), ("4 years", 1460), ("5 years", 1825), ("10 years", 3650)])   # (label, value) tuples; a Pair would print as "label" => value
     nday = Observable(1)
     on(nday_menu.selection) do sel
@@ -530,7 +531,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
         syncing_range[] = false
     end
     function apply_range!(txt)
-        r = explorer_core.resolve_range(txt, oisst_dates)   # the rules live in explorer_core.jl
+        r = explorer_core.resolve_range(txt, oisst_dates; words = words)   # the rules live in explorer_core.jl
         if r.kind === :full
             view_range[] = nothing
             day_slider.range[] = 1:ndays
@@ -660,18 +661,18 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     # `vals2` (the SST in the combined mode) gets the second panel, with its own scale and no classes; `nothing` collapses it.
     function update_density!(vals, hot, shown, n, rng, tx, vals2 = nothing)
         b = explorer_core.density_bands(vals, hot)
-        smooth_text = n > 1 ? "$n-day running mean" : "daily values"
+        smooth_text = n > 1 ? "$n-$(words.one) running mean" : "$(words.adjective) values"
         range_text = rng !== nothing ? "$(rng[1]) to $(rng[2])" :
                      isempty(tx) ? "" : "full record $(floor(Int, first(tx)))–$(floor(Int, last(tx)))"
         both = vals2 !== nothing
         density_title_obs[] = explorer_core.density_title()
         pdf1.note[] = explorer_core.density_note(smooth_text, range_text, b.n;
-            share = b.classed ? b.share_high : nothing, extra = explorer_core.series_quantity(shown === :both ? :anom : shown))
+            share = b.classed ? b.share_high : nothing, extra = explorer_core.series_quantity(shown === :both ? :anom : shown), words = words)
         fill_density!(pdf1, ax_pdf, b)
         if both
             b2 = explorer_core.density_bands(vals2)
             density_title2_obs[] = explorer_core.density_title()
-            pdf2.note[] = explorer_core.density_note("", "", b2.n; extra = explorer_core.NAME_SST * "\n(right axis)")   # two lines: the panel is narrow
+            pdf2.note[] = explorer_core.density_note("", "", b2.n; extra = explorer_core.NAME_SST * "\n(right axis)", words = words)   # two lines: the panel is narrow
             fill_density!(pdf2, ax_pdf2, b2)
         end
         show_pdf2!(both); fit_map_row_hook[] === nothing || fit_map_row_hook[](fig.scene.viewport[])
@@ -708,13 +709,13 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
         ax_sst.rightspinevisible = both
         if !isempty(r.tx)   # empty = nothing selectable (land, read error): apply_point_series! already wrote title and status
             series_title[] = explorer_core.series_title(shown, series_kind[])   # the quantity and, in brackets, its source; the place is in the insert
-            smooth = n > 1 ? " ($n-day running mean)" : ""
+            smooth = n > 1 ? " ($n-$(words.one) running mean)" : ""
             kind = shown === :anom ? explorer_core.NAME_ANOM_DAILY : shown === :sst ? explorer_core.NAME_SST :
                    "$(explorer_core.NAME_ANOM_DAILY) and $(lowercase(explorer_core.NAME_SST))"
             miss = isempty(r.sst) ? 0 : count(isnan, r.sst[mask])
             fallback = mode !== :sst && !have_an ? "Anomaly could not be computed here, so SST is shown." : ""
             # Short: quantity, place, running mean, missing days. The marine-extremes definition is in docs/src/OISST_explorer.md; the source and the date range are their own Details lines.
-            series_desc[] = kind * (isempty(series_where[]) ? "" : ", " * series_where[]) * smooth * explorer_core.missing_days_text(miss) * "." *
+            series_desc[] = kind * (isempty(series_where[]) ? "" : ", " * series_where[]) * smooth * explorer_core.missing_days_text(miss; words = words) * "." *
                 (isempty(fallback) ? "" : " " * fallback)
             isempty(fallback) ? (map_status[] = "") : notice!(:warning, fallback; dedupe = true)   # a series refresh replaces an older message, as before
         end
@@ -971,7 +972,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
             input_path = input_path, zarr_dir = oisst_source.zarr_dir, zarr_coverage = zarr_cov,
             map_source = map_used[] === :zarr ? "Zarr store" : map_used[] === :files ? "NetCDF files" : "",   # the source of the map on screen
             series_source = series_kind_text(), series_range = view_range[],
-            nday = nday[], map_variable = sh.variable, map_date = sh.date, polygon_vertices = length(tools.poly_verts[]),
+            nday = nday[], words = words, map_variable = sh.variable, map_date = sh.date, polygon_vertices = length(tools.poly_verts[]),
             polygon_closed = tools.poly_closed[], series = series_desc[],
             output_dir = out_check.ok ? out_check.dir : output_request.dir,
             output_note = out_check.ok ? output_request.chosen_by : "refused: " * out_check.message,
@@ -1215,7 +1216,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     function video_plan()
         lo, hi, _ = play_bounds()
         sp = play_speed[]
-        vd = explorer_core.video_days(lo, hi, sp.step)
+        vd = explorer_core.video_days(lo, hi, sp.step; words = words)
         vd.ok || error(vd.message)
         name = explorer_core.export_slug("oisst_anim", sel_variable[], oisst_dates[first(vd.days)], "to", oisst_dates[last(vd.days)],
             "$(_num_frame(sp.fps))fps", sp.step > 1 ? "$(sp.step)d" : "") * ".mp4"
@@ -1228,7 +1229,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
             target = plan.days[k]
             set_close_to!(day_slider, target)
             want = oisst_dates[target]
-            (day_slider.value[] == target && map_shown[].date == want) || error("frame $(k) (day $(want)) could not be shown: " * (isempty(map_status[]) ? "no reason given" : map_status[]))
+            (day_slider.value[] == target && map_shown[].date == want) || error("frame $(k) ($(words.one) $(want)) could not be shown: " * (isempty(map_status[]) ? "no reason given" : map_status[]))
         end
         try
             explorer_makie.save_video(file, fig, (ax_map, cbar), length(plan.days), set_frame!; framerate = plan.fps)
@@ -1292,7 +1293,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
                 notice!(:refusal, export_btns[k].label[] * ": stop the animation first.")
                 return nothing
             end
-            export_busy[] = true; map_status[] = k === :video ? "Recording the animation (one frame per day) ..." : "Saving ..."
+            export_busy[] = true; map_status[] = k === :video ? "Recording the animation (one frame per $(words.one)) ..." : "Saving ..."
             @async try      # a task of its own: rendering a WGL figure waits for the browser, which must not block this callback
                 res = run_export(k); label = export_btns[k].label[]
                 if res.ok
