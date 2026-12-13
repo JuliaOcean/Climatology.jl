@@ -33,6 +33,7 @@ import Dataverse.downloads: Downloads
 ## main set of functions provided by this package
 
 include("types.jl")
+include("TimeAxes.jl")   # module TimeAxes (Dates only); before OISSTExplorer, which will use it
 include("downloads.jl")
 include("OISST.jl")
 include("OISSTExplorer/OISSTExplorer.jl")   # after OISST.jl: the adapter imports SST_FILES, SST_coarse_grain, SST_timeseries

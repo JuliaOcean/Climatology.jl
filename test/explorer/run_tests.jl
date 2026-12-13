@@ -20,7 +20,7 @@ const HERE = @__DIR__
 
 const TIERS = [
     (name = "core", needs = ["Climatology"], files = ["test_explorer_frame.jl", "test_oisst_source.jl"]),
-    (name = "core", needs = ["Climatology"], files = ["test_explorer_core.jl", "test_oisst_native_plan.jl"]),
+    (name = "core", needs = ["Climatology"], files = ["test_explorer_core.jl", "test_oisst_native_plan.jl", "test_time_axes.jl"]),
     (name = "adapter", needs = ["Climatology", "NCDatasets"], files = ["test_oisst_adapter.jl"]),    # test_fixtures.jl writes a small NetCDF file
     (name = "native", needs = ["Climatology", "Zarr"], files = ["test_oisst_native_region.jl"]),
     (name = "native", needs = ["Climatology", "Zarr", "NCDatasets"], files = ["test_oisst_native_write.jl"]),   # write_store and verify_store on small NetCDF files
