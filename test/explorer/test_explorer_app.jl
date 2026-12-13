@@ -514,7 +514,7 @@ wait_for(f; t = 60.0) = timedwait(f, t; pollint = 0.05) === :ok
     @test !ispath(joinpath(out, "exports", ".tmp_" * ex.data_name()))
     f = res[:data].file
     meta = JLD2.load(f, "meta"); map_ = JLD2.load(f, "map"); ser = JLD2.load(f, "series")
-    @test meta["schema_version"] == 1 && sort(meta["contents"]) == ["cursor", "display", "map", "selection", "series"]   # the sections besides `meta` itself
+    @test meta["schema_version"] == 2 && sort(meta["contents"]) == ["cursor", "display", "map", "selection", "series"]   # the sections besides `meta` itself
     @test meta["map_source"] == "zarr" && map_["source"] == "zarr" && meta["series_source"] == "native" && meta["series_kind"] == "native" && meta["native_store_open"] == true
     @test meta["map_quantity"] == "Monthly-climatology anomaly" && map_["variable"] == "anom_recompute" && map_["date"] == Date(2020, 2, 2) && size(map_["field"]) == (1440, 720) && all(isz(Date(2020, 2, 2)), map_["field"])
     @test meta["series_anomaly_quantity"] == "Daily-climatology anomaly" && occursin("Map: Monthly-climatology anomaly", meta["provenance"]) && occursin("from Zarr store", meta["provenance"])

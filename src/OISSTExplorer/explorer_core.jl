@@ -17,7 +17,7 @@
 module ExplorerCore
 
 using Dates
-import ...Climatology.TimeAxes: decimal_year_legacy, unit_words   # three dots, as in oisst_adapter.jl; TimeAxes is included before OISSTExplorer
+import ...Climatology.TimeAxes: decimal_year, unit_words   # three dots, as in oisst_adapter.jl; TimeAxes is included before OISSTExplorer
 
 export FRAME_CENTRE, FRAME_WEST, FRAME_EAST, parse_centre, PLAY_DEFAULT_TEXT, PLAY_MAX_FPS, PLAY_MAX_STEP, parse_play_speed, play_speed_text, play_next, MP4_MAX_FRAMES, video_days, frame_west, frame_east, edge_label, range_label, centre_label, reframe_polygon, data_to_display, display_to_data, display_path, display_order, to_display_order,
        from_display_order, mask_spans, wrap180, lon_label, lat_label, lon_ticks, lat_ticks, year_ticks,
@@ -735,7 +735,7 @@ end
 
 # ---- JLD2 data snapshot -----------------------------------------------------------------------------
 
-const SNAPSHOT_SCHEMA = 1
+const SNAPSHOT_SCHEMA = 2     # 2: the series time `tx` is year + (dayofyear - 1) / daysinyear(year) (schema 1 divided by 365.25)
 
 # Copies `x` into plain data: numbers, strings, dates, arrays of those, and dictionaries of them (a NamedTuple or a
 # Dict becomes a Dict{String,Any}; a Symbol becomes a String; `nothing` entries are left out). Anything else (an
@@ -1269,12 +1269,12 @@ end
 """
     dates_for_series(tx, candidates) -> Vector{Date}
 
-The dates of a series given only as decimal years `tx` (year + (dayofyear - 1) / 365.25): the first of the `candidates` (vectors
+The dates of a series given only as decimal years `tx` (year + (dayofyear - 1) / daysinyear(year)): the first of the `candidates` (vectors
 of dates) that has the same length and reproduces every `tx` value, else an empty vector. A guess is never made.
 """
 function dates_for_series(tx, candidates)
     for c in candidates
-        length(c) == length(tx) && all(i -> abs(decimal_year_legacy(c[i]) - tx[i]) < 1e-9, eachindex(tx)) && return collect(Date, c)
+        length(c) == length(tx) && all(i -> abs(decimal_year(c[i]) - tx[i]) < 1e-9, eachindex(tx)) && return collect(Date, c)
     end
     return Date[]
 end

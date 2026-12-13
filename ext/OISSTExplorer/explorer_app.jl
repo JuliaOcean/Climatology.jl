@@ -9,7 +9,7 @@ import ..Makie   # the extension module's `using Makie` (the caller's `using WGL
 using ..Makie
 using ..ExplorerCore
 using ..ExplorerMakie
-import Climatology.TimeAxes: decimal_year_legacy
+import Climatology.TimeAxes: decimal_year
 import Climatology.OISSTExplorer: build_explorer   # the stub: the function below adds its method, it does not make a new function
 
 _num_frame(x) = (r = round(Float64(x); digits = 3); r == round(r) ? string(Int(round(r))) : string(r))   # -340, 20, 12.5
@@ -597,7 +597,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
         ylims!(ax, lo - b0 * S, lo - b0 * S + S)
         return nothing
     end
-    xr(d) = decimal_year_legacy(d)      # decimal year, as used for the series x axis (one definition, shared with the series)
+    xr(d) = decimal_year(d)      # decimal year, as used for the series x axis (one definition, shared with the series)
     series_both = Ref(false)                            # "Anomaly + SST" is what is drawn
     series_pts = Observable(Point2f[])
     series_col = Observable{Any}(Symbol[])   # always a per-point vector: WGL fails when switching between a vector and a single colour
@@ -726,7 +726,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     hlines!(ax_ts, 0; color = :gray50, visible = zero_visible)   # zero line only while an anomaly is the primary series
     # Selected-date rule: follows the day slider live (also while dragging, before the map is read), so it persists
     # across location, smoothing, field and source changes.
-    date_x = lift(i -> [decimal_year_legacy(oisst_days.dates[i])], day_live)
+    date_x = lift(i -> [decimal_year(oisst_days.dates[i])], day_live)
     vlines!(ax_ts, date_x; color = :black, linewidth = 1.5, linestyle = :dash)
     # In-plot readout of the cursor date (top left of the series panel, on a light background). Whenever the map on screen is of another day (the
     # handle is being dragged, a request was refused, a read failed) the readout also names the day the map shows.

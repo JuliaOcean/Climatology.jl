@@ -476,9 +476,10 @@ end
     @test snapshot_name("native_205.125E_25.125N", "anom_recompute", Date(2026, 12, 3)) == "oisst_data_native_205.125E_25.125N_anom_recompute_2026-12-03.jld2"
     @test snapshot_name("", "sst", "") == "oisst_data_sst.jld2"; @test !occursin("/", snapshot_name("../x", "a b", ""))
     # dates for a series known by decimal years only
-    d1 = collect(Date(2020, 1, 1):Day(1):Date(2020, 1, 5)); tx1 = [year(d) + (dayofyear(d) - 1) / 365.25 for d in d1]
+    d1 = collect(Date(2020, 1, 1):Day(1):Date(2020, 1, 5)); tx1 = [year(d) + (dayofyear(d) - 1) / daysinyear(year(d)) for d in d1]      # S2b: the actual year length (2020 has 366 days)
     @test dates_for_series(tx1, [d1[1:4], d1]) == d1; @test dates_for_series(tx1, [d1 .+ Day(1)]) == Date[]
     @test dates_for_series(tx1, []) == Date[]; @test dates_for_series(Float64[], [Date[]]) == Date[]
+    @test dates_for_series([year(d) + (dayofyear(d) - 1) / 365.25 for d in d1], [d1]) == Date[]      # a schema-1 `tx` (365.25) no longer matches: 4/366 and 4/365.25 differ by 2e-5
 end
 
 @testset "value_density (probability density of a sample)" begin
@@ -700,11 +701,14 @@ end
     @test startswith(resolve_range("2030, 2031", days; words = month).message, "Fewer than two months of data between")
 end
 
-# S2a: one definition of the series' decimal year (the legacy formula, kept so that no number moves in this step).
-@testset "decimal_year_legacy is the formula the series always used (dates_for_series)" begin
+# S2a/S2b: `decimal_year_legacy` stays the old formula (365.25), which schema-1 snapshots hold; the series and `dates_for_series` use `decimal_year` (S2b).
+@testset "decimal_year_legacy is the old formula; the series use decimal_year (dates_for_series)" begin
     f(d) = year(d) + (dayofyear(d) - 1) / 365.25                                  # the old inline expression, written out
+    g(d) = year(d) + (dayofyear(d) - 1) / daysinyear(year(d))                     # the S2b expression, written out
     ds = collect(Date(1982, 1, 1):Day(1):Date(2026, 12, 31))
     @test all(Climatology.TimeAxes.decimal_year_legacy(d) == f(d) for d in ds)     # bit-identical, for every OISST day
-    tx = Climatology.TimeAxes.decimal_year_legacy.(ds[1:30])
+    @test all(Climatology.TimeAxes.decimal_year(d) == g(d) for d in ds)
+    tx = Climatology.TimeAxes.decimal_year.(ds[1:30])
     @test dates_for_series(tx, [ds[1:30]]) == ds[1:30] && dates_for_series(tx, [ds[2:31]]) == Date[]
+    @test dates_for_series(Climatology.TimeAxes.decimal_year_legacy.(ds[1:30]), [ds[1:30]]) == Date[]      # the two scales differ by more than the 1e-9 tolerance
 end

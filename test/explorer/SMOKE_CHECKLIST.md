@@ -47,7 +47,7 @@ r.figure
 
 **Export** (group *Export*; the folder is `joinpath(output_dir, "exports")`, and *Details* gives `define_explorer` as the reason it was chosen)
 - [ ] *Details* shows the output folder and, after an export, the file name of the last export; *Activity* records the file name only. *Save dashboard*, *Save clean dashboard*, *Save map*, *Save series* write PNGs that open and show the right part; the dashboard shows the controls as they were on screen, the clean dashboard (`_clean` in the name) has none, and after saving the controls and the layout on screen are as before.
-- [ ] *Save data snapshot (JLD2)* writes one `.jld2`; `JLD2.load(file, "meta")` shows `schema_version = 1` and the provenance.
+- [ ] *Save data snapshot (JLD2)* writes one `.jld2`; `JLD2.load(file, "meta")` shows `schema_version = 2` and the provenance.
 - [ ] With `output_dir` set to the data folder (or a folder inside it, or a link to it) *Details* says the folder is refused, *Activity* has a refusal entry from the start, and a click saves nothing, creates nothing and shows "Not saved: ..." in the status line.
 - [ ] No file appears outside the output folder; the data folders and the Zarr store are unchanged.
 

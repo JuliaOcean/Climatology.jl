@@ -209,7 +209,7 @@ end
     @test r.ok && isempty(r.message) && isempty(r.title)
     @test r.xy == (205.125, 25.125); @test isempty(r.box)                               # marker at the cell centre
     @test r.series.sst == Float64.(11:15); @test length(r.series.tx) == 5
-    @test r.series.tx[1] ≈ 1982 + (364 - 1) / 365.25; @test r.series.tx[3] ≈ 1983 + 0 / 365.25      # decimal years across a year end
+    @test r.series.tx[1] ≈ 1982 + (364 - 1) / 365; @test r.series.tx[3] ≈ 1983 + 0 / 365      # decimal years across a year end (S2b: the actual year length, 365 days in 1982)
     @test r.series.an == fill(1.0, 5); @test r.series.high == fill(0.5, 5)
     @test r.place == "Native 0.25° cell at centre (205.125°E, 25.125°N)"
     @test r.head == "Requested (205.1°E, 25.2°N); series is the native OISST 0.25° cell centre (205.125°E, 25.125°N), 1982-12-30 to 1983-01-03: "
@@ -278,7 +278,7 @@ end
     @test r.ok && isempty(r.message) && isempty(r.title)
     @test r.xy === nothing; @test isempty(r.box)                                           # the selected point does not move
     @test r.series.sst == Float64.(21:25); @test length(r.series.tx) == 5
-    @test r.series.tx[1] ≈ 1982 + (364 - 1) / 365.25
+    @test r.series.tx[1] ≈ 1982 + (364 - 1) / 365
     @test r.series.an == fill(1.0, 5) && r.series.high == fill(0.5, 5); @test calc_calls[] == n0 + 1
     @test all(x -> x isa Vector{Float64}, (r.series.tx, r.series.sst, r.series.an, r.series.high))
     @test r.region.cells == 6 && r.region.n_valid == fill(6, 5) && r.region.anomaly

@@ -16,7 +16,7 @@
 module OISSTAdapter
 
 using Dates
-import ...Climatology.TimeAxes: decimal_year_legacy
+import ...Climatology.TimeAxes: decimal_year
 import ...Climatology: SST_FILES, SST_coarse_grain, SST_timeseries   # three dots: OISSTAdapter -> OISSTExplorer -> Climatology (the package being loaded)
 
 export OISSTAdapterData, map_sources, map_check, map_field, zarr_clamp, zarr_coverage, newer_file_days, start_index, clim_month, clim_weights, clim_field, point_series_sources, point_series,
@@ -278,7 +278,7 @@ function native_point_series(a::OISSTAdapterData, lon, lat0)
             message = "$req_str; $cell_str has no valid SST at any date (land or masked). Choose an ocean location.")
     end
     dts = nat.store.dates
-    tx = decimal_year_legacy.(dts)
+    tx = decimal_year.(dts)
     # SST_timeseries.calc gives the climatology, the anomaly and the 90th-percentile threshold (`high`). It needs a
     # complete series (OISST cells are either all valid or all land) aligned with the file list.
     ts = nat.aligned && !any(isnan, y) ? a.calc(Float64.(y), a.list) : nothing
@@ -345,7 +345,7 @@ function region_series(a::OISSTAdapterData, mask; progress = nothing)
     end
     nvmin, nvmax = extrema(r.n_valid)
     constant = nvmin == nvmax && nvmin > 0
-    tx = decimal_year_legacy.(dts)
+    tx = decimal_year.(dts)
     ts = constant && nat.aligned && !any(isnan, r.sst) ? a.calc(Float64.(r.sst), a.list) : nothing
     why = ts !== nothing ? "" :
           !constant ? "(anomaly not computed: the number of valid cells changes from $nvmin to $nvmax over the record) " :
@@ -376,7 +376,7 @@ function snapshot_meta(a::OISSTAdapterData, series_source, map_source, series_ki
         series_kind = string(series_kind), series_source = string(series_source), map_source = string(map_source),
         native_store_open = a.native.store !== nothing,
         record_first_day = isempty(dts) ? "" : string(first(dts)), record_last_day = isempty(dts) ? "" : string(last(dts)),
-        series_time = "tx = decimal year, year + (dayofyear - 1) / 365.25")
+        series_time = "tx = decimal year, year + (dayofyear - 1) / daysinyear(year)")
 end
 
 # 10 degree box mean of the coarse-grained table (anomaly and marine extremes available).
@@ -391,7 +391,7 @@ function box_point_series(a::OISSTAdapterData, lon, lat0)
     box = collect(zip(Float64.(p.lon .+ h .* [-1, 1, 1, -1, -1]), Float64.(p.lat .+ h .* [-1, -1, 1, 1, -1])))
     ts = a.calc(p.cell, a.list; gdf = a.gdf)
     ok = ts !== nothing && length(ts.sst) == length(p.time)
-    tx = decimal_year_legacy.(p.time)
+    tx = decimal_year.(p.time)
     return _result(; ok = true, xy = xy, box = box,
         place = "$(p.metadata.dlon)°×$(p.metadata.dlon)° box mean, centre ($(p.lon)°E, $(p.lat)°N)",
         head = "Requested ($(round(lon; digits = 2))°E, $(round(lat0; digits = 2))°N); series is the 10°×10° box mean for the cell centred at ($(p.lon)°E, $(p.lat)°N): ",
