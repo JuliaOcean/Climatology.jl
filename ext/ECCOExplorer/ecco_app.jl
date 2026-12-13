@@ -27,7 +27,7 @@ function build_ecco_explorer(; adapter, product = nothing, statistic = "mean", m
     names_long = axis.kind === :month ? A.slot_labels(axis; short = false) : string.(1:n)
     prods = A.products(adapter)
     isempty(prods) && throw(ArgumentError("build_ecco_explorer: the adapter has no products"))
-    ip0 = product === nothing ? 1 : A.product_index(adapter, product)
+    ip0 = product === nothing ? A.default_product(adapter) : A.product_index(adapter, product)
     statistic in A.STATISTICS || throw(ArgumentError("build_ecco_explorer: statistic must be one of $(join(repr.(A.STATISTICS), ", ")), got $(repr(statistic))"))
     1 <= month <= n || throw(ArgumentError("build_ecco_explorer: month must lie in 1:$n, got $month"))
     (isfinite(lon) && isfinite(lat) && -90 <= lat <= 90) || throw(ArgumentError("build_ecco_explorer: lon must be finite and lat between -90 and 90 (got $lon, $lat)"))
@@ -115,13 +115,16 @@ function build_ecco_explorer(; adapter, product = nothing, statistic = "mean", m
     centre_box = Textbox(controls[8, 2]; width = WIDGET_W, halign = :left, height = hgt, fontsize = fs, textpadding = (6, 6, 4, 4), placeholder = "longitude °E",
         stored_string = centre_text(centre), displayed_string = centre_text(centre))
     colsize!(controls, 1, Fixed(LABEL_W)); colsize!(controls, 2, Fixed(WIDGET_W)); colgap!(controls, 6)   # after the content: a size of an empty column is an error
-    for r in 1:8; rowsize!(controls, r, Fixed(hgt)); end
+    head(9, "Locations")        # the selection tools (Select point, Accept, Location) are added below, in row 10, once `select_at!` exists
+    for r in 1:9; rowsize!(controls, r, Fixed(hgt)); end
     rowgap!(controls, 3)
     set_month_visible!(v) = (explorer_makie.set_block_visible!(month_label, v); explorer_makie.set_block_visible!(month_menu, v))
     set_month_visible!(stat_sel[] == "mon")
 
     Label(fig[3, 1:2], map_status; halign = :left, valign = :top, justification = :left, tellwidth = false, word_wrap = true, fontsize = 10)
-    rowsize!(fig.layout, 1, Fixed(430)); rowsize!(fig.layout, 2, Fixed(250)); rowsize!(fig.layout, 3, Fixed(28))
+    # The two plot rows share what is left in proportion (about 62 / 38), the status line has a fixed height. A Fixed size counts the inside of an axis only: its title, tick labels and
+    # x label come on top (about 100 px here), so fixed rows summed to more than the figure and the top and bottom were cut off. Auto rows take the decorations into account.
+    rowsize!(fig.layout, 1, Auto(true, 1.65)); rowsize!(fig.layout, 2, Auto(true, 1.0)); rowsize!(fig.layout, 3, Fixed(28))
     rowgap!(fig.layout, 6)
 
     # ---- the map: read in place (the Observables change, nothing is rebuilt) ----
@@ -173,6 +176,69 @@ function build_ecco_explorer(; adapter, product = nothing, statistic = "mean", m
         return p
     end
 
+    # ---- point selection (M3): Select point, Accept and the Location box ----
+    # The tools are the OISST ones (explorer_makie.jl): outside a mode a click on the map selects nothing; in point mode a click only PROPOSES a location (a ring), and Accept
+    # applies it. They also make the polygon buttons (Draw polygon, Close, Undo, Clear) and a polygon note; the polygon mean is M5, so those blocks are hidden and take no room (they stay
+    # in the figure, so M5 can show them). Clicks are in display longitude (centre - 180 ... centre + 180), `select_at!` takes any range.
+    g_sel = GridLayout(controls[10, 1:2]; halign = :left, tellwidth = false)
+    tools = explorer_makie.add_selection_tools!(fig, ax_map, g_sel; status = map_status, fs = fs, hgt = hgt, centre = centre_obs, on_accept = (lon, lat) -> select_at!(lon, lat))
+    loc_box = Textbox(tools.grid[1, 3]; width = 108, height = hgt, halign = :left, fontsize = fs, textpadding = (6, 6, 4, 4), placeholder = "lon, lat",
+        stored_string = "", displayed_string = "")
+    colsize!(tools.grid, 3, Fixed(108)); colgap!(tools.grid, 5)
+    for b in explorer_makie.blocks_of(g_sel)
+        (b isa Makie.Button && b.label[] in ("Draw polygon", "Close", "Undo", "Clear")) && explorer_makie.set_block_visible!(b, false)
+        b isa Makie.Label && explorer_makie.set_block_visible!(b, false)                                # the polygon note
+    end
+    rowsize!(tools.grid, 2, Fixed(0)); rowsize!(tools.grid, 3, Fixed(0)); rowgap!(tools.grid, 0)
+    rowsize!(g_sel, 1, Fixed(hgt)); rowsize!(g_sel, 2, Fixed(0)); rowgap!(g_sel, 0)
+    rowsize!(controls, 10, Fixed(hgt))
+    pending_xy = tools.pending_xy
+    syncing_loc = Ref(false)
+    loc_ok = Ref("")                       # the text of the location in use: a bad text puts it back
+    function set_loc_text!(lon, lat)       # stored and displayed must match (else the text is drawn in the placeholder grey); `syncing_loc` stops the listener re-selecting
+        str = string(_num_frame(explorer_core.wrap180(lon)), ", ", _num_frame(lat))      # longitude wrapped to -180 ... 180; whole numbers without ".0" (as the centre box)
+        loc_ok[] = str
+        syncing_loc[] = true
+        loc_box.displayed_string[] = str
+        loc_box.stored_string[] = str
+        syncing_loc[] = false
+        return nothing
+    end
+    function restore_loc_text!()
+        syncing_loc[] = true
+        loc_box.displayed_string[] = loc_ok[]; loc_box.stored_string[] = loc_ok[]
+        syncing_loc[] = false
+        return nothing
+    end
+    # the box shows the location in use (the request); a proposed point (point mode) shows in it until Accept; with no proposal it shows the request again
+    on(req_state) do r
+        r === nothing || set_loc_text!(r.lon, r.lat)
+    end
+    on(pending_xy) do pend
+        if isempty(pend)
+            r = req_state[]; r === nothing || set_loc_text!(r.lon, r.lat)
+        else
+            set_loc_text!(pend[1][1], pend[1][2])
+        end
+    end
+    function go_to_location!(txt)          # two numbers, longitude °E then latitude °N; a bad text changes nothing and says why
+        parts = split(strip(String(txt)), r"[,;\s]+"; keepempty = false)
+        vals = length(parts) == 2 ? tryparse.(Float64, parts) : nothing
+        if vals === nothing || any(isnothing, vals) || !all(isfinite, vals)
+            notice!(:warning, "Location must be two numbers, longitude °E then latitude °N, e.g. -30, 40 or 150, -20 (got \"$(txt)\").")
+            restore_loc_text!()
+        elseif select_at!(vals[1], vals[2]) === nothing      # select_at! has said why (a latitude outside -90 ... 90)
+            restore_loc_text!()
+        end
+        return nothing
+    end
+    on(loc_box.stored_string) do txt
+        (syncing_loc[] || txt === nothing) && return nothing
+        isempty(strip(txt)) ? restore_loc_text!() : go_to_location!(txt)       # an emptied box gets the location in use back
+        return nothing
+    end
+    explorer_makie.commit_on_blur!(fig, loc_box, go_to_location!)
+
     # ---- controls to state ----
     on(product_menu.selection) do i
         i == product_sel[] && return nothing
@@ -210,6 +276,7 @@ function build_ecco_explorer(; adapter, product = nothing, statistic = "mean", m
         (isfinite(c) && c != centre_obs[]) || return nothing
         centre_obs[] = c
         frame_state[] = explorer_core.display_order(data_lon; centre = c)
+        isempty(pending_xy[]) || (pending_xy[] = [Point2f(explorer_core.data_to_display(p[1]; centre = c), p[2]) for p in pending_xy[]])   # a proposal stays at the same place on the Earth
         limits!(ax_map, frame_edges()..., -90, 90)
         log_activity!(:info, "Map centred on " * explorer_core.centre_label(c) * "; view reset")
         set_centre_text!(c)
@@ -234,7 +301,7 @@ function build_ecco_explorer(; adapter, product = nothing, statistic = "mean", m
     load_map!()
     select_at!(lon, lat; log = false)
 
-    handles = (; product_menu, stat_menu, month_menu, month_label, cmap_menu, centre = centre_obs, centre_box, set_centre!, apply_centre!, select_at!, load_map!, product_sel, stat_sel, month_sel,
+    handles = (; tools, loc_box, set_loc_text!, go_to_location!, pending_xy, g_sel, product_menu, stat_menu, month_menu, month_label, cmap_menu, centre = centre_obs, centre_box, set_centre!, apply_centre!, select_at!, load_map!, product_sel, stat_sel, month_sel,
                point_obs, req_state, req_xy, cell_xy, season_x, season_y, mean_y, month_mark, land_label, land_msg, map_status, activity, notice!, log_activity!, hm, cbar, frame_state,
                map_obs, cmap, names_short, names_long, axis, controls)
     return (; fig, ax_map, ax_season, handles)

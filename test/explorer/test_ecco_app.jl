@@ -12,8 +12,22 @@ const TA = Climatology.TimeAxes
 include(joinpath(@__DIR__, "test_ecco_fixtures.jl"))
 
 nanfree(z) = filter(!isnan, vec(z))
+near(a, b; atol = 1e-3) = length(a) == length(b) && all(isapprox(x[1], y[1]; atol = atol) && isapprox(x[2], y[2]; atol = atol) for (x, y) in zip(a, b))   # a click goes through pixels: Float32 rounding
 const EM = Base.get_extension(Climatology, :ClimatologyOISSTExplorerExt).ExplorerMakie      # block_visible: what is drawn
 blur!(tb) = (tb.focused[] = true; tb.focused[] = false)          # click in the box, then elsewhere
+function click_map!(app, lon, lat)                               # a left click on the map at display (lon, lat), through the figure's own mouse events
+    ev = Makie.events(app.fig); px = Makie.shift_project(app.ax_map.scene, Point2f(lon, lat))
+    ev.mouseposition[] = (Float64(px[1]), Float64(px[2]))
+    ev.mousebutton[] = Makie.MouseButtonEvent(Makie.Mouse.left, Makie.Mouse.press)
+    ev.mousebutton[] = Makie.MouseButtonEvent(Makie.Mouse.left, Makie.Mouse.release)
+end
+function in_canvas(fig, blocks)                                   # every block, with its decorations, lies inside the canvas
+    W, H = size(fig.scene)
+    return all(blocks) do b
+        bb = b.layoutobservables.computedbbox[]; x0, y0 = bb.origin; w, hh = bb.widths
+        x0 >= -0.5 && y0 >= -0.5 && x0 + w <= W + 0.5 && y0 + hh <= H + 0.5
+    end
+end
 explorer_default_centre() = Climatology.OISSTExplorer.ExplorerCore.FRAME_CENTRE
 mkday(dir) = ECCOAdapterData(dir; solution = "x", P = fake_P(), axis = TA.CyclicAxis(:day), map_data = fake_map_data, point_series = fake_series(366), nearest = fake_nearest)
 
@@ -58,6 +72,40 @@ mkday(dir) = ECCOAdapterData(dir; solution = "x", P = fake_P(), axis = TA.Cyclic
         @test objectid(fig) == id && length(fig.content) == nblocks && length(app.ax_map.scene.plots) == nplots_map && length(app.ax_season.scene.plots) == nplots_season
         img = colorbuffer(fig)                                                                        # it still draws, at the figure size (pixels per unit may be 1 or 2)
         @test size(img, 1) in (760, 1520) && size(img, 2) in (1200, 2400)
+    end
+
+    @testset "the whole figure lies inside its canvas (nothing clipped at the top or bottom)" begin
+        app = build_ecco_explorer(; adapter = mk(dir)); fig = app.fig
+        colorbuffer(fig)                                                     # forces the layout
+        W, H = size(fig.scene)
+        function inside(b)
+            bb = b.layoutobservables.computedbbox[]
+            x0, y0 = bb.origin; w, hh = bb.widths
+            return x0 >= -0.5 && y0 >= -0.5 && x0 + w <= W + 0.5 && y0 + hh <= H + 0.5
+        end
+        blocks = [app.ax_map, app.ax_season, app.handles.cbar, app.handles.product_menu, app.handles.stat_menu, app.handles.cmap_menu, app.handles.centre_box]
+        @test all(inside, blocks)
+        # the decorations count too: the top of a title, the bottom of an x label (the protrusions), not only the inside of an axis
+        for ax in (app.ax_map, app.ax_season)
+            bb = ax.layoutobservables.computedbbox[]; pr = ax.layoutobservables.protrusions[]
+            @test bb.origin[2] - pr.bottom >= -0.5 && bb.origin[2] + bb.widths[2] + pr.top <= H + 0.5
+        end
+        # the controls column starts level with the map, and the two plot rows do not overlap
+        @test app.handles.controls.layoutobservables.computedbbox[].origin[2] + app.handles.controls.layoutobservables.computedbbox[].widths[2] <= H
+        mb = app.ax_map.layoutobservables.computedbbox[]; sb = app.ax_season.layoutobservables.computedbbox[]
+        @test sb.origin[2] + sb.widths[2] + app.ax_season.layoutobservables.protrusions[].top <= mb.origin[2] - app.ax_map.layoutobservables.protrusions[].bottom + 0.5
+    end
+
+    @testset "the start product: THETA_k01 when the folder has it, else the first" begin
+        a = ECCOAdapterData(dir; solution = "x", P = fake_P(order = [2, 3, 1]), map_data = fake_map_data, point_series = fake_series(12), nearest = fake_nearest)
+        @test a.P.clim_name == ["SSH", "BSF", "THETA_k01"] && default_product(a) == 3
+        h = build_ecco_explorer(; adapter = a).handles
+        @test h.product_sel[] == 3 && h.point_obs[].product == "THETA_k01" && h.map_obs.units[] == "degree C"
+        @test build_ecco_explorer(; adapter = a, product = "SSH").handles.product_sel[] == 1             # an explicit product wins
+        b = ECCOAdapterData(dir; solution = "x", P = merge(fake_P(), (clim_name = ["SSH", "BSF", "SALT_k01"], clim_longname = LONGNAMES[[2, 3, 1]],
+            clim_colors1 = Dict("SSH" => [-1.5, 1.5], "BSF" => [0.0, 1.0], "SALT_k01" => [31.0, 37.0]), clim_colors2 = Dict("SSH" => [0.0, 0.2], "BSF" => [0.0, 1.0], "SALT_k01" => [0.0, 0.4]))),
+            map_data = fake_map_data, point_series = fake_series(12), nearest = fake_nearest)
+        @test default_product(b) == 1 && build_ecco_explorer(; adapter = b).handles.product_sel[] == 1       # no THETA_k01: the first product
     end
 
     @testset "statistic, month and product: the map is read in place" begin
@@ -144,6 +192,107 @@ mkday(dir) = ECCOAdapterData(dir; solution = "x", P = fake_P(), axis = TA.Cyclic
         @test h.centre[] == explorer_default_centre()
         # a figure built centred elsewhere starts there
         @test build_ecco_explorer(; adapter = mk(dir), centre = 20.0).handles.centre[] == 20.0
+    end
+
+    @testset "M3: Select point, Accept, the Location box; a click outside the mode selects nothing" begin
+        app = build_ecco_explorer(; adapter = mk(dir)); h = app.handles; fig = app.fig
+        colorbuffer(fig)                                                       # the first layout pass: a click needs the axis to have its place on the canvas
+        btn(label) = only(filter(b -> b isa Makie.Button && b.label[] == label, fig.content))
+        id = objectid(fig); nblocks = length(fig.content); nmap = length(app.ax_map.scene.plots); nseason = length(app.ax_season.scene.plots)
+        # the tools: Select point, Accept and the Location box are drawn; the polygon blocks exist but are hidden and take no room (the polygon mean is M5)
+        @test EM.block_visible(btn("Select point")) && EM.block_visible(btn("Accept")) && EM.block_visible(h.loc_box)
+        @test all(l -> !EM.block_visible(btn(l)), ("Draw polygon", "Close", "Undo", "Clear"))
+        note = only(filter(b -> b isa Makie.Label && occursin("no vertices", b.text[]), EM.blocks_of(h.g_sel)))
+        @test !EM.block_visible(note)                                                               # the polygon note is hidden too
+        @test h.tools.grid.rowsizes[2] == Fixed(0) && h.tools.grid.rowsizes[3] == Fixed(0) && h.g_sel.rowsizes[2] == Fixed(0)   # and the hidden rows take no room
+        @test h.loc_box.stored_string[] == "-30, 40" && h.tools.mode[] === :none && in_canvas(fig, [app.ax_map, app.ax_season, h.loc_box, btn("Select point"), btn("Accept")])
+        start = (lon = -30.0, lat = 40.0)
+        # outside a mode a click on the map selects and proposes nothing
+        click_map!(app, -210.0, -15.0)
+        @test h.req_state[] == start && isempty(h.pending_xy[]) && h.loc_box.stored_string[] == "-30, 40" && h.point_obs[].cell.i == 3
+        # Accept with nothing proposed says what to do and changes nothing
+        before = (h.req_state[], h.point_obs[])
+        btn("Accept").clicks[] += 1
+        @test occursin("click the map first", h.map_status[]) && (h.req_state[], h.point_obs[]) == before
+        # point mode: a click only PROPOSES (display -210 is 150 degE); the request, the curve and the cell ring have not moved
+        btn("Select point").clicks[] += 1
+        @test h.tools.mode[] === :point
+        click_map!(app, -210.0, -15.0)
+        @test near(h.pending_xy[], Point2f[(-210, -15)]) && h.req_state[] == start && h.loc_box.stored_string[] == "150, -15"
+        @test h.point_obs[].cell.i == 3 && h.cell_xy[] == Point2f[(-30, 45)] && h.req_xy[] == Point2f[(-30, 40)]
+        # a second click replaces the proposal
+        click_map!(app, -270.0, 15.0)
+        @test near(h.pending_xy[], Point2f[(-270, 15)]) && h.loc_box.stored_string[] == "90, 15"
+        click_map!(app, -210.0, -15.0)
+        # Accept applies it: the request, the cell, the curve, the marks and the box follow; the proposal is gone
+        btn("Accept").clicks[] += 1
+        @test isempty(h.pending_xy[]) && isapprox(h.req_state[].lat, -15.0; atol = 1e-3) && isapprox(mod(h.req_state[].lon, 360), 150.0; atol = 1e-3)
+        @test h.point_obs[].cell.i == 6 && h.point_obs[].cell.lon == 150.0 && h.season_y[] == [10.0 + k + 6 for k in 1:12]
+        @test h.cell_xy[] == Point2f[(-210, -15)] && h.loc_box.stored_string[] == "150, -15" && h.tools.mode[] === :point
+        @test any(e -> occursin("Seasonal cycle at the ocean cell", e.message), h.activity[])
+        # a proposal on land is accepted like any other, and gives the land state
+        click_map!(app, -90.0, 15.0)                                         # grid point (2, 3) is land
+        @test near(h.pending_xy[], Point2f[(-90, 15)]) && h.loc_box.stored_string[] == "-90, 15" && h.point_obs[].cell.i == 6
+        btn("Accept").clicks[] += 1
+        @test h.point_obs[].cell === nothing && isempty(h.cell_xy[]) && near(h.req_xy[], Point2f[(-90, 15)]) && h.land_label.visible[] && all(isnan, h.season_y[])
+        # leaving the mode drops a proposal and the box shows the location in use again; then a click selects nothing again
+        click_map!(app, -100.0, 0.0)
+        @test length(h.pending_xy[]) == 1 && h.loc_box.stored_string[] == "-100, 0"
+        btn("Click map…").clicks[] += 1
+        @test h.tools.mode[] === :none && isempty(h.pending_xy[]) && h.loc_box.stored_string[] == "-90, 15"
+        click_map!(app, -100.0, 0.0)
+        @test isempty(h.pending_xy[]) && isapprox(h.req_state[].lon, -90.0; atol = 1e-3) && isapprox(h.req_state[].lat, 15.0; atol = 1e-3)
+        # a proposal stays at the same place on the Earth when the map is re-centred: display -330 is 30 degE with the centre at -160, and display 30 with the centre at 20
+        btn("Select point").clicks[] += 1
+        click_map!(app, -330.0, 15.0)
+        @test near(h.pending_xy[], Point2f[(-330, 15)]) && h.loc_box.stored_string[] == "30, 15"
+        h.set_centre!(20.0); colorbuffer(fig)
+        @test near(h.pending_xy[], Point2f[(30, 15)]) && h.loc_box.stored_string[] == "30, 15"
+        btn("Accept").clicks[] += 1
+        @test near(h.req_xy[], Point2f[(30, 15)]) && h.point_obs[].cell.i == 4 && h.point_obs[].cell.lon == 30.0 && h.point_obs[].cell.lat == 15.0
+        btn("Click map…").clicks[] += 1
+        # a click is read in the frame of the centre in use: with the centre at 20 the map shows -160 ... 200, so display 100 is 100 degE (with the centre at -160 it would be -260)
+        btn("Select point").clicks[] += 1
+        click_map!(app, 100.0, -15.0)
+        @test near(h.pending_xy[], Point2f[(100, -15)]) && h.loc_box.stored_string[] == "100, -15"
+        click_map!(app, 190.0, -15.0)                                                                # display 190 is -170 degE: the box shows it wrapped
+        @test near(h.pending_xy[], Point2f[(190, -15)]) && h.loc_box.stored_string[] == "-170, -15"
+        btn("Click map…").clicks[] += 1; h.set_centre!(-160.0)
+        # the figure is the same figure: nothing was rebuilt by any of this
+        @test objectid(fig) == id && length(fig.content) == nblocks && length(app.ax_map.scene.plots) == nmap && length(app.ax_season.scene.plots) == nseason
+    end
+
+    @testset "M3: the typed location (Enter, or leaving the box), bad texts, and a resize" begin
+        app = build_ecco_explorer(; adapter = mk(dir)); h = app.handles; fig = app.fig
+        id = objectid(fig); nblocks = length(fig.content)
+        typed(txt) = (h.loc_box.displayed_string[] = txt; h.loc_box.stored_string[] = txt)
+        typed("150, -15")                                                   # Enter
+        @test h.point_obs[].cell.i == 6 && h.loc_box.stored_string[] == "150, -15" && h.req_xy[] == Point2f[(-210, -15)]
+        typed("-90 15")                                                     # a space separates too; land; the box shows the value in use, written the standard way
+        @test h.point_obs[].cell === nothing && h.loc_box.stored_string[] == "-90, 15" && h.loc_box.displayed_string[] == "-90, 15"
+        typed("330; 45"); @test h.point_obs[].cell.i == 3 && h.loc_box.stored_string[] == "-30, 45"          # 330 degE is -30
+        good = (h.req_state[], h.point_obs[])
+        typed("not a place")
+        @test (h.req_state[], h.point_obs[]) == good && h.loc_box.stored_string[] == "-30, 45" && h.loc_box.displayed_string[] == "-30, 45"
+        @test any(e -> e.severity === :warning && occursin("Location must be two numbers", e.message), h.activity[]) && occursin("Location must be two numbers", h.map_status[])
+        typed("10, 95")                                                     # a latitude outside the globe
+        @test (h.req_state[], h.point_obs[]) == good && h.loc_box.stored_string[] == "-30, 45" && occursin("between -90 and 90", h.map_status[])
+        typed("1, 2, 3"); @test (h.req_state[], h.point_obs[]) == good && h.loc_box.stored_string[] == "-30, 45"
+        nlog = length(h.activity[])
+        typed("");        @test (h.req_state[], h.point_obs[]) == good && h.loc_box.stored_string[] == "-30, 45" && h.loc_box.displayed_string[] == "-30, 45"   # an emptied box
+        @test length(h.activity[]) == nlog                                  # gets the location in use back without a warning
+        h.loc_box.displayed_string[] = "90, 15"; blur!(h.loc_box)           # leaving the box applies the text, as Enter does
+        @test h.point_obs[].cell.i == 5 && h.point_obs[].cell.lon == 90.0 && h.loc_box.stored_string[] == "90, 15"
+        h.loc_box.displayed_string[] = "junk"; blur!(h.loc_box)
+        @test h.loc_box.stored_string[] == "90, 15" && h.loc_box.displayed_string[] == "90, 15"
+        # a map selection by code writes the box too
+        h.select_at!(-150.0, -45.0); @test h.loc_box.stored_string[] == "-150, -45"
+        # resize: the same figure, nothing clipped, nothing rebuilt
+        blocks() = [app.ax_map, app.ax_season, h.cbar, h.product_menu, h.stat_menu, h.cmap_menu, h.centre_box, h.loc_box]
+        for (w, hh) in ((900, 600), (1500, 900), (1200, 760))
+            resize!(fig, w, hh); colorbuffer(fig)
+            @test size(fig.scene) == (w, hh) && in_canvas(fig, blocks()) && objectid(fig) == id && length(fig.content) == nblocks
+        end
     end
 
     @testset "the slots come from the axis, not from a hard-coded 12" begin

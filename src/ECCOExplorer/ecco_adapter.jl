@@ -17,7 +17,7 @@ using Dates
 import ...Climatology.TimeAxes: CyclicAxis
 import ...Climatology: ECCOdiag, ECCO_procs   # three dots: ECCOAdapter -> ECCOExplorer -> Climatology (the package being loaded)
 
-export ECCOAdapterData, ECCO_STD_NOTE, STATISTICS, time_axis, axis_provenance, axis_source, products, map_field, point, slot_labels, lon_convention, grid,
+export ECCOAdapterData, ECCO_STD_NOTE, STATISTICS, DEFAULT_PRODUCT, time_axis, axis_provenance, axis_source, products, default_product, map_field, point, slot_labels, lon_convention, grid,
        solution_of, reference_years
 
 "The sentence to keep wherever a standard-deviation band is shown."
@@ -142,6 +142,19 @@ function products(a::ECCOAdapterData)
     return [(index = i, name = String(P.clim_name[i]), longname = String(P.clim_longname[i]), units = units_of(P.clim_longname[i]),
              colorrange_mean = colorrange_of(P.clim_colors1[P.clim_name[i]]), colorrange_std = colorrange_of(P.clim_colors2[P.clim_name[i]]))
             for i in eachindex(P.clim_name)]
+end
+
+"The product the explorer starts on when none is asked for: the surface potential temperature, which anyone can read at first sight."
+const DEFAULT_PRODUCT = "THETA_k01"
+
+"""
+    default_product(a) -> Int
+
+The index of the product to start on: `DEFAULT_PRODUCT` (`"THETA_k01"`) if the folder has it, else the first product.
+"""
+function default_product(a::ECCOAdapterData)
+    i = findfirst(==(DEFAULT_PRODUCT), a.P.clim_name)
+    return i === nothing ? 1 : i
 end
 
 # the index of a product given by its short name ("THETA_k01"), its long name, or its index

@@ -8,10 +8,12 @@ const LON = [-150.0 + 60.0 * (i - 1) for i in 1:6, j in 1:4]      # -150 ... 150
 const LAT = [-45.0 + 30.0 * (j - 1) for i in 1:6, j in 1:4]       # -45, -15, 15, 45
 const LAND = Set([(2, 3), (5, 1)])                                  # two land cells on the regular grid
 
-fake_P(; lon = LON) = (
+const NAMES = ["THETA_k01", "SSH", "BSF"]
+const LONGNAMES = ["Potential Temperature (degree C) at level 01", "Free Surface Height (m)", "Horizontal Streamfunction (m3/s)"]
+fake_P(; lon = LON, order = 1:3) = (        # `order` permutes the products (a real folder lists them alphabetically, so THETA_k01 is not first)
     λ = (lon = lon, lat = LAT),
-    clim_name = ["THETA_k01", "SSH", "BSF"],
-    clim_longname = ["Potential Temperature (degree C) at level 01", "Free Surface Height (m)", "Horizontal Streamfunction (m3/s)"],
+    clim_name = NAMES[order],
+    clim_longname = LONGNAMES[order],
     clim_colors1 = Dict("THETA_k01" => [-2.0, 30.0], "SSH" => [-1.5, 1.5], "BSF" => [-8.0e7, 1.8e8]),
     clim_colors2 = Dict("THETA_k01" => [0.0, 4.0], "SSH" => [0.0, 0.2], "BSF" => [0.0, 4.0e7]),
 )

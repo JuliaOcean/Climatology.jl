@@ -85,6 +85,11 @@ include(joinpath(@__DIR__, "test_ecco_fixtures.jl"))   # the fakes (grid, produc
         @test all(p.index == i for (i, p) in enumerate(pr))
     end
 
+    @testset "default_product" begin
+        @test default_product(mk(dir)) == 1 && DEFAULT_PRODUCT == "THETA_k01"
+        @test default_product(ECCOAdapterData(dir; solution = "x", P = fake_P(order = [3, 2, 1]), map_data = fake_map_data, nearest = fake_nearest)) == 3
+    end
+
     @testset "map_field: statistics, month, colour range, product lookup" begin
         a = mk(dir); CALLS[] = NamedTuple[]
         m = map_field(a, "THETA_k01")
