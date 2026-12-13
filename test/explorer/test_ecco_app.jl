@@ -361,25 +361,33 @@ mkday(dir) = ECCOAdapterData(dir; solution = "x", P = fake_P(), axis = TA.Cyclic
         colorbuffer(fig)
         win_blocks(w) = [w.label, w.up, w.down, w.hint]
         # at the start both are closed: their windows are not drawn and take no room
-        @test h.open_group[] === nothing && [b.label[] for b in h.group_btns] == ["▸ Details", "▸ Activity"]
+        @test h.group_index == (exports = 1, details = 2, activity = 3)
+        @test h.open_group[] === nothing && [b.label[] for b in h.group_btns] == ["▸ Export", "▸ Details", "▸ Activity"]
         @test !any(EM.block_visible, win_blocks(h.details_win)) && !any(EM.block_visible, win_blocks(h.activity_win))
         @test h.details_win.label.height[] == 0 && h.activity_win.label.height[] == 0
         nblocks = length(fig.content); id = objectid(fig)
-        for k in 1:2
+        exp_blocks = collect(values(h.export_btns))
+        @test !any(EM.block_visible, exp_blocks)                                                # the Export buttons are not drawn while the group is closed
+        for k in 1:3
             h.group_btns[k].clicks[] += 1                                                       # a click on the header
             colorbuffer(fig)
-            @test h.open_group[] == k && [b.label[] for b in h.group_btns] == [i == k ? "▾ " * n : "▸ " * n for (i, n) in enumerate(("Details", "Activity"))]
-            this, other = k == 1 ? (h.details_win, h.activity_win) : (h.activity_win, h.details_win)
-            @test all(EM.block_visible, win_blocks(this)) && !any(EM.block_visible, win_blocks(other))         # one open at a time
-            @test this.label.height[] == this.height && other.label.height[] == 0
-            blocks = vcat(win_blocks(this), h.group_btns, [app.ax_map, app.ax_season, h.cbar, h.product_menu, h.stat_menu, h.cmap_menu, h.centre_box, h.loc_box])
+            @test h.open_group[] == k && [b.label[] for b in h.group_btns] == [i == k ? "▾ " * n : "▸ " * n for (i, n) in enumerate(("Export", "Details", "Activity"))]
+            this, other = k == 2 ? (h.details_win, h.activity_win) : k == 3 ? (h.activity_win, h.details_win) : (nothing, nothing)
+            if k == 1                                                                           # Export: the five buttons, and neither window
+                @test all(EM.block_visible, exp_blocks) && !any(EM.block_visible, win_blocks(h.details_win)) && !any(EM.block_visible, win_blocks(h.activity_win))
+                @test h.details_win.label.height[] == 0 && h.activity_win.label.height[] == 0
+            else
+                @test all(EM.block_visible, win_blocks(this)) && !any(EM.block_visible, win_blocks(other)) && !any(EM.block_visible, exp_blocks)       # one open at a time
+                @test this.label.height[] == this.height && other.label.height[] == 0
+            end
+            blocks = vcat(k == 1 ? exp_blocks : win_blocks(this), h.group_btns, [app.ax_map, app.ax_season, h.cbar, h.product_menu, h.stat_menu, h.cmap_menu, h.centre_box, h.loc_box])
             @test in_canvas(fig, blocks)                                                       # the open group lies inside the canvas
             cb = h.controls.layoutobservables.computedbbox[]
             @test cb.origin[2] >= -0.5 && cb.origin[2] + cb.widths[2] <= size(fig.scene)[2] + 0.5
             mb = app.ax_map.layoutobservables.computedbbox[]
             @test cb.origin[2] + cb.widths[2] <= size(fig.scene)[2] + 0.5 && cb.origin[2] >= mb.origin[2] - app.ax_map.layoutobservables.protrusions[].bottom - 150   # the column does not run into the seasonal panel's title
         end
-        h.group_btns[2].clicks[] += 1                                                           # a second click closes it
+        h.group_btns[3].clicks[] += 1                                                           # a second click closes it
         @test h.open_group[] === nothing && !any(EM.block_visible, win_blocks(h.activity_win)) && h.activity_win.label.height[] == 0
         @test objectid(fig) == id && length(fig.content) == nblocks
     end
@@ -403,7 +411,7 @@ mkday(dir) = ECCOAdapterData(dir; solution = "x", P = fake_P(), axis = TA.Cyclic
         h.set_centre!(20.0)
         @test occursin("Map centre: 20°E (edge 160°W)", d())
         # the shown window holds the text, and a long text can be scrolled
-        h.group_btns[1].clicks[] += 1; colorbuffer(fig)
+        h.group_btns[h.group_index.details].clicks[] += 1; colorbuffer(fig)
         @test h.details_win.label.text[] isa String && occursin("Solution: ECCO4R4", h.details_win.label.text[])
         # the record count came from the adapter once, not at every change; with no count the text says so
         @test h.nrec == 531
@@ -427,12 +435,188 @@ mkday(dir) = ECCOAdapterData(dir; solution = "x", P = fake_P(), axis = TA.Cyclic
         L = h.activity_lines_obs[]
         @test occursin("Map centred on", L[1]) && occursin("Location must be", L[2]) && occursin("Land at", join(L[3:end], " ")) && occursin("Seasonal cycle at the ocean cell", join(L, " "))
         @test findfirst(l -> occursin("Land at", l), L) < findfirst(l -> occursin("Seasonal cycle at the ocean cell", l), L)       # newest first
-        h.group_btns[2].clicks[] += 1; colorbuffer(app.fig)
+        h.group_btns[h.group_index.activity].clicks[] += 1; colorbuffer(app.fig)
         @test occursin("Map centred on", h.activity_win.label.text[]) && h.activity_win.offset[] == 0
         h.activity_win.offset[] = 3
         h.log_activity!(:info, "a new entry")
         @test h.activity_win.offset[] == 0 && occursin("a new entry", h.activity_win.label.text[])         # a new entry brings the window back to the top
         for k in 1:60; h.log_activity!(:info, "entry $k"); end
         @test length(h.activity[]) == 50                                                          # the log is capped by ExplorerCore
+    end
+
+    # ---- M4b: exports ----
+    JLD2m = Climatology.JLD2
+    png_ok(f) = isfile(f) && filesize(f) > 1000 && read(f, 8) == UInt8[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+    function wait_for(f; t = 120.0)
+        t0 = time(); while !f() && time() - t0 < t; sleep(0.1); end
+        return f()
+    end
+    diag(parent) = (d = joinpath(parent, "ECCO4R4-stdiags"); mkpath(d); d)
+
+    @testset "M4b: each export writes one ecco_ file in the output folder, and nothing before" begin
+        parent = mktempdir(); data = diag(parent); out = joinpath(mktempdir(), "exports")
+        app = build_ecco_explorer(; adapter = mk(data), output_dir = out); h = app.handles
+        @test h.out_check.ok && !ispath(out)                                                    # building creates nothing
+        @test h.group_index.exports == 1 && collect(keys(h.export_btns)) == [:dashboard, :dashboard_clean, :map, :seasonal, :data]
+        @test [b.label[] for b in values(h.export_btns)] == ["Save dashboard as PNG", "Save clean dashboard PNG", "Save map as PNG", "Save seasonal cycle as PNG", "Save data snapshot (JLD2)"]
+        want = Dict(:dashboard => "ecco_dashboard_ECCO4R4_THETA_k01_mean.png", :dashboard_clean => "ecco_dashboard_clean_ECCO4R4_THETA_k01_mean.png", :map => "ecco_map_ECCO4R4_THETA_k01_mean.png",
+                    :seasonal => "ecco_seasonal_ECCO4R4_THETA_k01_30W_45N.png", :data => "ecco_data_ECCO4R4_THETA_k01_mean_30W_45N.jld2")
+        for k in (:dashboard, :dashboard_clean, :map, :seasonal, :data)
+            before = isdir(out) ? readdir(out) : String[]
+            r = h.run_export(k)
+            @test r.ok && !r.refused && basename(r.file) == want[k] && r.message == "Saved " * want[k]
+            @test (isdir(out) ? setdiff(readdir(out), before) : String[]) == [want[k]]          # exactly one new file
+            k === :data || @test png_ok(r.file)
+        end
+        @test readdir(out) == sort(collect(values(want)))
+        @test read(joinpath(out, want[:dashboard])) != read(joinpath(out, want[:dashboard_clean]))      # the clean one is not the displayed figure
+        # the map and the seasonal panel are crops of the figure, not the whole of it
+        pw(f) = Int(reinterpret(UInt32, reverse(read(f, 24)[17:20]))[1])
+        @test pw(joinpath(out, want[:map])) < pw(joinpath(out, want[:dashboard])) && pw(joinpath(out, want[:seasonal])) < pw(joinpath(out, want[:dashboard]))
+        # the snapshot read back: the map, the selection, the display and the cycle of the fake adapter
+        r = JLD2m.load(joinpath(out, want[:data]))
+        @test sort(collect(keys(r))) == ["cycle", "display", "map", "meta", "selection"] && r["meta"]["contents"] == ["cycle", "display", "map", "selection"]
+        @test r["meta"]["dataset"] == "ecco_standard_analysis" && r["meta"]["solution"] == "ECCO4R4" && r["meta"]["folder"] == "ECCO4R4-stdiags" && r["meta"]["records"] == 312
+        @test r["cycle"]["values"] == [10.0 + k + 3 for k in 1:12] && r["cycle"]["slot"] == collect(1:12) && r["cycle"]["cell_centre"] == [-30.0, 45.0] && r["cycle"]["slot_names"] == h.names_long
+        @test r["selection"]["requested"] == [-30.0, 40.0] && r["selection"]["cell_centre"] == [-30.0, 45.0]
+        @test all(==(100.0), filter(!isnan, vec(r["map"]["field"]))) && size(r["map"]["field"]) == (6, 4) && r["map"]["product"] == "THETA_k01" && r["display"]["centre"] == -160.0
+        @test !occursin(parent, repr(r)) && !occursin(data, repr(r)) && !occursin(out, repr(r))          # no path of the machine in the file
+        @test r["meta"]["package_version"] == string(pkgversion(Climatology))
+        # the name follows the state: product, statistic, month and place
+        h.stat_menu.i_selected[] = 3; h.month_menu.i_selected[] = 7; h.select_at!(150.0, -15.0)
+        @test h.export_map_name() == "ecco_map_ECCO4R4_THETA_k01_mon_Jul.png" && h.export_seasonal_name() == "ecco_seasonal_ECCO4R4_THETA_k01_150E_15S.png"
+        @test h.export_data_name() == "ecco_data_ECCO4R4_THETA_k01_mon_Jul_150E_15S.jld2" && h.export_dashboard_name(clean = true) == "ecco_dashboard_clean_ECCO4R4_THETA_k01_mon_Jul.png"
+        s = h.data_snapshot()
+        @test s["map"]["month"] == 7 && s["map"]["slot_name"] == "Jul" && s["map"]["statistic"] == "mon" && all(==(307.0), filter(!isnan, vec(s["map"]["field"])))
+        h.stat_menu.i_selected[] = 1
+        @test !haskey(h.data_snapshot()["map"], "month")
+        # Details names the folder and the last export (the file name only)
+        @test occursin("Output folder: ", h.details_text[]) && occursin("Last export: none yet", h.details_text[])        # run_export alone does not set the last export: the button does
+        h.last_export[] = joinpath(out, "ecco_map_x.png")
+        @test occursin("Last export: ecco_map_x.png", h.details_text[]) && !occursin("Last export: " * out, h.details_text[])
+    end
+
+    @testset "M4b: the buttons run an export, once at a time, and say so in Activity" begin
+        parent = mktempdir(); data = diag(parent); out = joinpath(mktempdir(), "exports")
+        app = build_ecco_explorer(; adapter = mk(data), output_dir = out); h = app.handles
+        h.export_btns.map.clicks[] += 1
+        @test wait_for(() -> !h.export_busy[] && isdir(out) && !isempty(readdir(out)))
+        @test readdir(out) == ["ecco_map_ECCO4R4_THETA_k01_mean.png"] && basename(h.last_export[]) == "ecco_map_ECCO4R4_THETA_k01_mean.png"
+        @test h.map_status[] == "Saved ecco_map_ECCO4R4_THETA_k01_mean.png" && any(e -> e.severity === :info && occursin("saved ecco_map_", e.message), h.activity[])
+        @test occursin("Last export: ecco_map_ECCO4R4_THETA_k01_mean.png", h.details_text[]) && occursin(basename(out), h.details_text[])
+        @test !occursin(parent, join(e.message for e in h.activity[]))                           # Activity shows the file name, not the folder of the data
+        # a second export while one runs: refused, nothing is written
+        h.export_busy[] = true
+        h.export_btns.data.clicks[] += 1
+        @test readdir(out) == ["ecco_map_ECCO4R4_THETA_k01_mean.png"] && h.export_busy[]
+        @test any(e -> e.severity === :refusal && occursin("an export is already running", e.message), h.activity[]) && occursin("already running", h.map_status[])
+        h.export_busy[] = false
+        h.export_btns.data.clicks[] += 1
+        @test wait_for(() -> !h.export_busy[] && length(readdir(out)) == 2)
+        @test sort(readdir(out)) == ["ecco_data_ECCO4R4_THETA_k01_mean_30W_45N.jld2", "ecco_map_ECCO4R4_THETA_k01_mean.png"]
+        @test !h.export_busy[]                                                                    # the guard is released after a success ...
+        h.export_btns.seasonal.clicks[] += 1; h.export_btns.dashboard.clicks[] += 1             # ... and a click while busy does not queue a second export
+        @test wait_for(() -> !h.export_busy[])
+        @test length(readdir(out)) == 3
+    end
+
+    @testset "M4b: a refused output folder or file name writes nothing, says why, and the diagnostics folder is protected" begin
+        parent = mktempdir(); data = diag(parent); write(joinpath(data, "keep.txt"), "x")
+        keep = readdir(data)
+        function refused(dir; protected = ())
+            app = build_ecco_explorer(; adapter = mk(data), output_dir = dir, protected = protected); h = app.handles
+            r = h.run_export(:map); rd = h.run_export(:data)
+            h.export_btns.map.clicks[] += 1; wait_for(() -> !h.export_busy[]); sleep(0.2)
+            return (; h, r, rd)
+        end
+        for dir in (data, joinpath(data, "inside"), parent)                                     # is, lies inside, contains the diagnostics folder
+            o = refused(dir)
+            @test !o.h.out_check.ok && !o.r.ok && o.r.refused && !o.rd.ok && startswith(o.r.message, "Not saved: ") && o.r.file == ""
+            @test readdir(data) == keep && !ispath(joinpath(data, "inside")) && readdir(parent) == ["ECCO4R4-stdiags"]
+            @test any(e -> e.severity === :refusal && startswith(e.message, "Save map as PNG: Not saved"), o.h.activity[]) && isempty(o.h.last_export[])
+            @test occursin("refused", o.h.details_text[])
+        end
+        extra = mkpath(joinpath(mktempdir(), "lldiag")); o = refused(joinpath(extra, "o"); protected = (extra,))         # a folder of `protected`
+        @test !o.r.ok && o.r.refused && !ispath(joinpath(extra, "o"))
+        for bad in ("", "   ")
+            o = refused(bad); @test !o.r.ok && o.r.refused && !o.h.out_check.ok
+        end
+        # a file where the folder should be
+        f = joinpath(mktempdir(), "afile"); write(f, "x"); o = refused(joinpath(f, "sub"))
+        @test !o.r.ok && o.r.refused && isfile(f)
+        # a file name that is a symbolic link, or a folder, is not overwritten
+        out = mktempdir(); app = build_ecco_explorer(; adapter = mk(data), output_dir = out); h = app.handles
+        target = joinpath(mktempdir(), "target.png"); write(target, "ORIGINAL")
+        symlink(target, joinpath(out, "ecco_map_ECCO4R4_THETA_k01_mean.png")); mkdir(joinpath(out, "ecco_data_ECCO4R4_THETA_k01_mean_30W_45N.jld2"))
+        r1 = h.run_export(:map); r2 = h.run_export(:data)
+        @test !r1.ok && r1.refused && occursin("symbolic link", r1.message) && read(target, String) == "ORIGINAL"
+        @test !r2.ok && r2.refused && occursin("folder", r2.message) && isdir(joinpath(out, "ecco_data_ECCO4R4_THETA_k01_mean_30W_45N.jld2")) && isempty(readdir(joinpath(out, "ecco_data_ECCO4R4_THETA_k01_mean_30W_45N.jld2")))
+        # an older file of the same name is replaced by the new one, whole
+        out2 = mktempdir(); app2 = build_ecco_explorer(; adapter = mk(data), output_dir = out2); w = joinpath(out2, "ecco_map_ECCO4R4_THETA_k01_mean.png"); write(w, "old")
+        @test app2.handles.run_export(:map).ok && png_ok(w) && !any(startswith(".tmp_"), readdir(out2))
+    end
+
+    @testset "M4b: the default output folder is resolved by ECCOExport, and a folder from the argument wins" begin
+        d = mktempdir(); data = diag(d); envdir = joinpath(mktempdir(), "from_env")
+        withenv("ECCO_EXPLORER_OUTPUT" => envdir) do
+            h = build_ecco_explorer(; adapter = mk(data)).handles
+            @test h.out_check.ok && endswith(h.out_check.dir, "from_env") && !ispath(envdir) && occursin("ENV ECCO_EXPLORER_OUTPUT", h.details_text[])
+            h2 = build_ecco_explorer(; adapter = mk(data), output_dir = joinpath(mktempdir(), "arg")).handles
+            @test endswith(h2.out_check.dir, "arg") && occursin("argument of build_ecco_explorer", h2.details_text[])
+        end
+        withenv("ECCO_EXPLORER_OUTPUT" => data) do                                                  # the variable names the data folder: refused, nothing replaces it
+            h = build_ecco_explorer(; adapter = mk(data)).handles
+            @test !h.out_check.ok && !h.run_export(:map).ok && readdir(data) == String[]
+        end
+    end
+
+    @testset "M4b: nothing to save: no map, a point on land, no point" begin
+        parent = mktempdir(); data = diag(parent); out = joinpath(mktempdir(), "o")
+        nomap = build_ecco_explorer(; adapter = ECCOAdapterData(data; solution = "ECCO4R4", P = fake_P(), map_data = X -> error("boom"), point_series = fake_series(12), nearest = fake_nearest, record_reader = _ -> 312), output_dir = out).handles
+        for k in (:map, :dashboard, :dashboard_clean, :data)
+            r = nomap.run_export(k); @test !r.ok && !r.refused && occursin("no map to save yet", r.message)
+        end
+        @test !ispath(out)
+        app = build_ecco_explorer(; adapter = mk(data), output_dir = out); h = app.handles
+        h.select_at!(-90.0, 15.0)                                                                   # land
+        r = h.run_export(:seasonal)
+        @test !r.ok && occursin("on land", r.message) && !ispath(out)
+        @test h.run_export(:map).ok && h.run_export(:dashboard).ok
+        rd = h.run_export(:data)
+        @test rd.ok && basename(rd.file) == "ecco_data_ECCO4R4_THETA_k01_mean.jld2"                 # no place in the name
+        s = JLD2m.load(rd.file)
+        @test sort(collect(keys(s))) == ["display", "map", "meta", "selection"] && s["meta"]["contents"] == ["display", "map", "selection"] && !haskey(s, "cycle")
+        @test s["selection"] == Dict{String,Any}("requested" => [-90.0, 15.0])
+        # a request that was refused leaves the land point, and an export is still possible
+        h.select_at!(0.0, 123.0)
+        @test h.run_export(:map).ok
+        # a bad kind never throws
+        @test !h.run_export(:nothing).ok
+    end
+
+    @testset "M4b: the clean dashboard hides the controls and the status line only while it renders, and puts everything back" begin
+        parent = mktempdir(); data = diag(parent); out = mktempdir()
+        app = build_ecco_explorer(; adapter = mk(data), output_dir = out); h = app.handles; fig = app.fig
+        h.group_btns[h.group_index.exports].clicks[] += 1; colorbuffer(fig)                      # the Export group is open: its buttons are drawn
+        blocks = vcat(EM.blocks_of(h.controls), [h.status_line, app.ax_map, app.ax_season, h.cbar])
+        state() = (Tuple((EM.block_visible(b), b.width[], b.height[]) for b in blocks), string(fig.layout.colsizes), string(h.controls.colsizes), string(h.controls.rowsizes), string(fig.layout.rowsizes))
+        @test all(EM.block_visible, values(h.export_btns)) && EM.block_visible(h.status_line)
+        s0 = state()
+        r = h.run_export(:dashboard_clean)
+        @test r.ok && png_ok(r.file) && state() == s0
+        # and after the plain dashboard and the crops
+        for k in (:dashboard, :map, :seasonal); @test h.run_export(k).ok; end
+        @test state() == s0
+        # the status line is hidden in the clean image: its text is not drawn. The two files differ, and the clean one is not larger than the other
+        d = h.run_export(:dashboard)
+        @test read(r.file) != read(d.file)
+        # a status text that is long does not change the file name or the state
+        h.map_status[] = ""; c_empty = read(h.run_export(:dashboard_clean).file); d_empty = read(h.run_export(:dashboard).file)      # the same file names are overwritten: read each right away
+        h.map_status[] = "STATUS " ^ 30; c_long = read(h.run_export(:dashboard_clean).file); d_long = read(h.run_export(:dashboard).file)
+        @test EM.block_visible(h.status_line) && h.status_line.text[] == "STATUS " ^ 30
+        @test c_long == c_empty                                                                       # the status text is not in the clean image ...
+        @test d_long != c_long && d_long != d_empty                                             # ... and is in the plain one
+        # nothing was rebuilt
+        @test fig === app.fig && in_canvas(fig, [app.ax_map, app.ax_season, h.cbar])
     end
 end

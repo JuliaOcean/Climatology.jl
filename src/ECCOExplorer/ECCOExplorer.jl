@@ -5,9 +5,10 @@ module ECCOExplorer
 
 include("ecco_adapter.jl")      # module ECCOAdapter
 include("ecco_text.jl")         # module ECCOText
+include("ecco_export.jl")       # module ECCOExport: output folder, file names, snapshot content (plain data)
 
 """
-    build_ecco_explorer(; adapter, product = nothing, statistic = "mean", month = 1, lon = -30.0, lat = 40.0, centre = -160.0) -> NamedTuple
+    build_ecco_explorer(; adapter, product = nothing, statistic = "mean", month = 1, lon = -30.0, lat = 40.0, centre = -160.0, output_dir = nothing, protected = ()) -> NamedTuple
 
 The interactive figure of the ECCO standard-analysis climatology: a map of one product, and the seasonal cycle at the ocean cell nearest to a point. It needs Makie
 (`using WGLMakie` or `using CairoMakie`: the method is in the extension); without it this is a stub and calling it is an error. Nothing is downloaded or written.
@@ -17,6 +18,8 @@ The interactive figure of the ECCO standard-analysis climatology: a map of one p
 - `statistic` (`"mean"`, `"std"` or `"mon"`) and `month` (a slot of the axis, used by `"mon"`): the start values of the controls.
 - `lon`, `lat`: the point the seasonal cycle starts at (the nearest ocean cell is used).
 - `centre`: the longitude at the middle of the map, as for `build_explorer`.
+- `output_dir`: the folder the exports are written to (nothing is created until an export is made). Default: `ENV["ECCO_EXPLORER_OUTPUT"]`, else `~/ECCO_explorer_output`. It is refused if it is, lies inside, or contains the diagnostics folder or a folder of `protected`.
+- `protected`: more folders the exports must stay away from (the diagnostics folder is always protected).
 
 Returns `(; fig, ax_map, ax_season, handles)`. `handles` holds the controls and Observables the tests and the caller read (`select_at!`, `set_centre!`, the menus, ...).
 """

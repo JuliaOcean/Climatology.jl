@@ -72,12 +72,13 @@ end
 
 The text of the Details window: a pure function of plain data. `product` is `(name, longname)`; `statistic` is `"mean"`, `"std"` or `"mon"` with `month` and the slot
 names; `grid` is `(nlon, nlat, step, convention)`; `centre` is the text of the map centre; `request` is the `(lon, lat)` asked for or `nothing`; `point` is the result of
-`ECCOAdapter.point` for it (its `cell` is `nothing` over land) or `nothing`; `records` is the count of monthly records or `nothing`. It says that the view is a seasonal
+`ECCOAdapter.point` for it (its `cell` is `nothing` over land) or `nothing`; `records` is the count of monthly records or `nothing`; `output_dir`, `output_note` (who chose it, or why it was refused) and
+`last_export` (a path: only its file name is shown) are the export lines. It says that the view is a seasonal
 cycle and not a time series, that the stored mean and std are over **all records of the solution**, and, when the record is not whole years, which months have one record
 more (so the stored mean is then a weighted average of the 12 values).
 """
 function details_text(; solution, folder, product, statistic, month = nothing, slot_names = String[], grid, centre = "", request = nothing, point = nothing,
-                      axis::CyclicAxis, provenance::Symbol = :assumed, axis_source = "", records = nothing, std_note = "", path_chars = 40)
+                      axis::CyclicAxis, provenance::Symbol = :assumed, axis_source = "", records = nothing, std_note = "", output_dir = "", output_note = "", last_export = "", path_chars = 40)
     L = String[]
     push!(L, string("Solution: ", solution))
     push!(L, string("Folder: ", ExplorerCore.clip_path(ExplorerCore.tilde_path(folder), path_chars), " (read only)"))
@@ -105,6 +106,9 @@ function details_text(; solution, folder, product, statistic, month = nothing, s
             push!(L, string(slot_names[1], extra == 1 ? "" : string(" to ", slot_names[extra]), extra == 1 ? " has" : " have", " one more record than the other months, so the stored mean is a weighted average of the 12 monthly values."))
     end
     isempty(std_note) || push!(L, std_note)
+    push!(L, "Output folder: " * (isempty(output_dir) ? "not set" : ExplorerCore.clip_path(ExplorerCore.tilde_path(output_dir), path_chars)) *
+             (isempty(output_note) ? "" : " (" * ExplorerCore.clip_paths_in(output_note, path_chars) * ")"))
+    push!(L, "Last export: " * (isempty(last_export) ? "none yet" : ExplorerCore.clip_path(basename(last_export), path_chars)))
     return join(L, "\n")
 end
 

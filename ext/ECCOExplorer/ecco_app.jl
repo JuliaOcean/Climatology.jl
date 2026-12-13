@@ -7,20 +7,21 @@
 # ("month") come from the axis. It is a cycle, not a time series: no date slider, no running mean, no Play. Those belong to a `TimeAxis` and are not built here.
 #
 # M2 is the figure and the programmatic selection (`select_at!`); the clicks, the Select point / Accept buttons and the typed location are M3; Details and Activity (two accordion groups under
-# the controls, M4a) come next, and the exports are M4b.
+# the controls, M4a); the Export group (M4b) is the first of the three: five buttons (dashboard, clean dashboard, map, seasonal cycle, data snapshot), written to `output_dir`.
 module ECCOApp
 
 import ..Makie   # the extension module's `using Makie` (the caller's `using WGLMakie` / `using CairoMakie` is what loads the extension)
 using ..Makie
 using ..ExplorerCore
 using ..ExplorerMakie
+import Climatology
 import Climatology.TimeAxes: unit_words
-import Climatology.ECCOExplorer: build_ecco_explorer, ECCOAdapter, ECCOText   # the stub: the function below adds its method, it does not make a new function
+import Climatology.ECCOExplorer: build_ecco_explorer, ECCOAdapter, ECCOText, ECCOExport   # the stub: the function below adds its method, it does not make a new function
 
 _num_frame(x) = (r = round(Float64(x); digits = 3); r == round(r) ? string(Int(round(r))) : string(r))   # -340, 20, 12.5
 
-function build_ecco_explorer(; adapter, product = nothing, statistic = "mean", month = 1, lon = -30.0, lat = 40.0, centre = FRAME_CENTRE)
-    A = ECCOAdapter; T = ECCOText
+function build_ecco_explorer(; adapter, product = nothing, statistic = "mean", month = 1, lon = -30.0, lat = 40.0, centre = FRAME_CENTRE, output_dir = nothing, protected = ())
+    A = ECCOAdapter; T = ECCOText; X = ECCOExport
     explorer_core = ExplorerCore; explorer_makie = ExplorerMakie
     axis = A.time_axis(adapter)
     n = length(axis)                                                   # the number of slots: 12 for the months, from the axis
@@ -39,6 +40,7 @@ function build_ecco_explorer(; adapter, product = nothing, statistic = "mean", m
     req_state = Observable{Union{Nothing,NamedTuple}}(nothing)         # the requested (lon, lat), data degrees E
     point_obs = Observable{Union{Nothing,NamedTuple}}(nothing)         # the result of `A.point` for the request (cell === nothing over land)
     map_status = Observable("")
+    map_loaded = Ref(false)                                            # true once a map was read; an export of the map needs one
     activity = Observable(explorer_core.ActivityEntry[])
     log_activity!(severity, message; dedupe = false) = (activity[] = explorer_core.activity_add(activity[], severity, message; dedupe = dedupe); nothing)
     notice!(severity, message; dedupe = false) = (map_status[] = String(message); log_activity!(severity, message; dedupe = dedupe))
@@ -122,7 +124,7 @@ function build_ecco_explorer(; adapter, product = nothing, statistic = "mean", m
     set_month_visible!(v) = (explorer_makie.set_block_visible!(month_label, v); explorer_makie.set_block_visible!(month_menu, v))
     set_month_visible!(stat_sel[] == "mon")
 
-    Label(fig[3, 1:2], map_status; halign = :left, valign = :top, justification = :left, tellwidth = false, word_wrap = true, fontsize = 10)
+    status_line = Label(fig[3, 1:2], map_status; halign = :left, valign = :top, justification = :left, tellwidth = false, word_wrap = true, fontsize = 10)
     # The two plot rows share what is left in proportion (about 62 / 38), the status line has a fixed height. A Fixed size counts the inside of an axis only: its title, tick labels and
     # x label come on top (about 100 px here), so fixed rows summed to more than the figure and the top and bottom were cut off. Auto rows take the decorations into account.
     rowsize!(fig.layout, 1, Auto(true, 1.65)); rowsize!(fig.layout, 2, Auto(true, 1.0)); rowsize!(fig.layout, 3, Fixed(28))
@@ -136,6 +138,7 @@ function build_ecco_explorer(; adapter, product = nothing, statistic = "mean", m
             map_obs.units[] = m.units
             map_obs.title[] = T.map_title(m, names_long)
             map_obs.z[] = Float64.(m.field)
+            map_loaded[] = true
         catch e
             notice!(:warning, "Map not updated: " * first(sprint(showerror, e), 200))
         end
@@ -243,7 +246,8 @@ function build_ecco_explorer(; adapter, product = nothing, statistic = "mean", m
     # ---- Details and Activity (M4a): two accordion groups under the controls, one open at a time, a closed group takes no room ----
     # Each is a header button and a scrolling window (`add_scroll_text!`: NLINES lines of at most TEXT_PX pixels and a strip with the buttons and a hint). The column sits beside a map row of
     # about 400 px, so the windows are shorter than the OISST ones (18 lines); the number was chosen by measurement (test_ecco_app.jl checks that the column stays inside the figure).
-    GROUP_NAMES = ("Details", "Activity")
+    GROUP_NAMES = ("Export", "Details", "Activity")
+    I_EXP, I_DET, I_ACT = 1, 2, 3
     NLINES = 11
     PANEL_W = LABEL_W + WIDGET_W + 6
     group_grids = GridLayout[]; group_bodies = GridLayout[]; group_btns = Makie.Button[]
@@ -256,11 +260,20 @@ function build_ecco_explorer(; adapter, product = nothing, statistic = "mean", m
     details_text = Observable("")
     details_lines = lift(t -> explorer_core.wrap_px(t, explorer_core.TEXT_PX, explorer_core.TEXT_FS), details_text)
     activity_lines_obs = lift(l -> explorer_core.activity_lines_px(l), activity)             # the whole log, newest first, as lines filled to the window width
-    details_win = explorer_makie.add_scroll_text!(group_bodies[1], details_lines; nlines = NLINES)
-    activity_win = explorer_makie.add_scroll_text!(group_bodies[2], activity_lines_obs; nlines = NLINES)
+    details_win = explorer_makie.add_scroll_text!(group_bodies[I_DET], details_lines; nlines = NLINES)
+    activity_win = explorer_makie.add_scroll_text!(group_bodies[I_ACT], activity_lines_obs; nlines = NLINES)
+    # Export (M4b): five buttons, two per row. Its folder and the last file are in Details, the results in Activity (and the status line).
+    xw = (PANEL_W - 6) ÷ 2
+    exg = group_bodies[I_EXP]
+    xbtn(pos, label) = Makie.Button(exg[pos...]; label = label, fontsize = 9, height = hgt, width = xw, padding = (2, 2, 2, 2), halign = :center)
+    export_btns = (dashboard = xbtn((1, 1), "Save dashboard as PNG"), dashboard_clean = xbtn((1, 2), "Save clean dashboard PNG"),
+                   map = xbtn((2, 1), "Save map as PNG"), seasonal = xbtn((2, 2), "Save seasonal cycle as PNG"), data = xbtn((3, 1), "Save data snapshot (JLD2)"))
+    for c in 1:2; colsize!(exg, c, Fixed(xw)); end
+    for r in 1:3; rowsize!(exg, r, Fixed(hgt)); end
+    colgap!(exg, 6); rowgap!(exg, 2)
     on(_ -> (activity_win.offset[] = 0), activity)                                             # a new entry shows at the top
-    for gb in group_bodies; rowsize!(gb, 1, Fixed(details_win.height)); rowsize!(gb, 2, Fixed(16)); rowgap!(gb, 2); end
-    body_h = details_win.height + 2 + 16
+    for gb in group_bodies[[I_DET, I_ACT]]; rowsize!(gb, 1, Fixed(details_win.height)); rowsize!(gb, 2, Fixed(16)); rowgap!(gb, 2); end
+    body_h = [3 * hgt + 2 * 2, details_win.height + 2 + 16, details_win.height + 2 + 16]     # the height of each group when open (Export: three rows of buttons and two gaps)
     body_blocks = [explorer_makie.blocks_of(gb) for gb in group_bodies]
     # A closed group's blocks are hidden and get size 0 (a hidden block still receives mouse events, and a block of zero height keeps no room); the sizes are put back when it opens
     sizes0 = Dict(b => (b.width[], b.height[]) for bl in body_blocks for b in bl)
@@ -274,8 +287,8 @@ function build_ecco_explorer(; adapter, product = nothing, statistic = "mean", m
                 w, h_ = op ? sizes0[b] : (0, 0)
                 b.width[] = w; b.height[] = h_
             end
-            rowsize!(group_grids[i], 2, Fixed(op ? body_h : 0)); rowgap!(group_grids[i], 1, op ? 2 : 0)
-            rowsize!(controls, 10 + i, Fixed(16 + (op ? 2 + body_h : 0)))
+            rowsize!(group_grids[i], 2, Fixed(op ? body_h[i] : 0)); rowgap!(group_grids[i], 1, op ? 2 : 0)
+            rowsize!(controls, 10 + i, Fixed(16 + (op ? 2 + body_h[i] : 0)))
         end
     end
     for i in eachindex(GROUP_NAMES)
@@ -284,6 +297,13 @@ function build_ecco_explorer(; adapter, product = nothing, statistic = "mean", m
     open_group[] = nothing                                                                    # sets the sizes of the closed groups
     rowgap!(controls, 3)
 
+    # ---- output folder (M4b): a request, checked before anything is created; the diagnostics folder is always protected ----
+    out_dir, out_by = output_dir === nothing ? X.resolve_output_dir() : (String(output_dir), "argument of build_ecco_explorer")
+    protected_dirs = String[adapter.folder; String.(collect(protected))]
+    out_check = explorer_core.validate_output_dir(out_dir; protected = protected_dirs)
+    last_export = Observable("")                    # the path of the last successful export, "" = none yet
+    export_busy = Ref(false)
+
     # the Details text: a function of the state (ECCOText.details_text); it follows the product, the statistic, the month, the request, the point and the centre in place
     nrec = try A.record_count(adapter) catch e; notice!(:warning, "Record count not read: " * first(sprint(showerror, e), 160)); nothing end
     grid_info = (nlon = length(data_lon), nlat = length(map_lat), step = length(data_lon) > 1 ? abs(data_lon[2] - data_lon[1]) : NaN, convention = A.lon_convention(adapter))
@@ -291,11 +311,96 @@ function build_ecco_explorer(; adapter, product = nothing, statistic = "mean", m
         p = prods[product_sel[]]
         details_text[] = T.details_text(; solution = adapter.solution, folder = adapter.folder, product = (name = p.name, longname = p.longname), statistic = stat_sel[], month = month_sel[],
             slot_names = names_long, grid = grid_info, centre = explorer_core.centre_label(centre_obs[]), request = req_state[], point = point_obs[], axis = axis,
-            provenance = A.axis_provenance(adapter), axis_source = A.axis_source(adapter), records = nrec, std_note = A.ECCO_STD_NOTE)
+            provenance = A.axis_provenance(adapter), axis_source = A.axis_source(adapter), records = nrec, std_note = A.ECCO_STD_NOTE,
+            output_dir = out_check.ok ? out_check.dir : out_dir, output_note = out_check.ok ? out_by : "refused: " * out_check.message, last_export = last_export[])
         return nothing
     end
-    onany((args...) -> update_details!(), product_sel, stat_sel, month_sel, req_state, point_obs, centre_obs)
+    onany((args...) -> update_details!(), product_sel, stat_sel, month_sel, req_state, point_obs, centre_obs, last_export)
     update_details!()
+
+    # ---- exports (M4b) ----
+    # `run_export(kind)` -> (ok, message, file, refused) never throws. Order: check the folder (nothing is created), compute the file name and, for data, the snapshot (no map, or no
+    # cycle for the seasonal PNG, stops here), then `prepare_output` (re-checks the folder and the file name, and only then creates the folder), then write. The PNGs are rendered once
+    # from the live figure; only the clean dashboard hides the controls and the status line while it renders, and puts them back, also after an error.
+    jld2 = Climatology.JLD2
+    pname() = prods[product_sel[]].name
+    function cycle_point()
+        p = point_obs[]
+        p === nothing && error("there is no seasonal cycle to save yet: no point is selected")
+        p.cell === nothing && error("there is no seasonal cycle to save: the selected point is on land")
+        return p
+    end
+    function need_map()
+        map_loaded[] || error("there is no map to save yet")
+        return nothing
+    end
+    names_args() = (solution = adapter.solution, product = pname(), statistic = stat_sel[], month = month_sel[], slot_names = names_long)
+    export_map_name() = (need_map(); X.map_name(; names_args()...))
+    export_seasonal_name() = (p = cycle_point(); X.seasonal_name(; solution = adapter.solution, product = pname(), cell = p.cell))
+    export_dashboard_name(; clean = false) = (need_map(); X.dashboard_name(; names_args()..., clean = clean))
+    export_data_name() = (need_map(); p = point_obs[]; X.data_name(; names_args()..., cell = p === nothing ? nothing : p.cell))
+    function data_snapshot()
+        need_map()
+        m = (field = map_obs.z[], lon = data_lon, lat = map_lat, colorrange = map_obs.colorrange[], product = pname(), title = map_obs.title[], units = map_obs.units[],
+             statistic = stat_sel[], month = stat_sel[] == "mon" ? month_sel[] : nothing, slot_name = stat_sel[] == "mon" ? names_long[month_sel[]] : nothing, colormap = string(cmap[]))
+        meta = X.snapshot_meta(; solution = adapter.solution, folder = adapter.folder, axis = axis, provenance = A.axis_provenance(adapter), axis_source = A.axis_source(adapter),
+                               records = nrec, version = string(pkgversion(Climatology)))
+        return X.build_ecco_snapshot(; meta = meta, map = m, point = point_obs[], request = req_state[], axis = axis, slot_names = names_long,
+                                     display = (centre = centre_obs[], statistic = stat_sel[], month = month_sel[], product = pname(), colormap_choice = map_obs.cmap_choice[]))
+    end
+    function save_clean(file)
+        # the controls and the status line are hidden while the figure renders: `save_dashboard` does the controls and the column, the saver does the status line
+        sl = status_line
+        was = explorer_makie.block_visible(sl)
+        saver = (f, fg) -> try
+            explorer_makie.set_block_visible!(sl, false); Makie.save(f, fg)
+        finally
+            explorer_makie.set_block_visible!(sl, was)
+        end
+        explorer_makie.save_dashboard(file, fig; clean = true, grids = (controls,), cols = (2,), saver = saver)
+    end
+    function run_export(kind::Symbol, dir = out_dir)
+        fail(m; refused = false) = (ok = false, message = m, file = "", refused = refused)
+        try
+            v = explorer_core.validate_output_dir(dir; protected = protected_dirs)
+            v.ok || return fail("Not saved: " * v.message; refused = true)
+            name = kind === :map ? export_map_name() : kind === :seasonal ? export_seasonal_name() : kind === :data ? export_data_name() :
+                   kind === :dashboard ? export_dashboard_name() : kind === :dashboard_clean ? export_dashboard_name(clean = true) : error("unknown export $(kind)")
+            snap = kind === :data ? data_snapshot() : nothing
+            r = explorer_core.prepare_output(dir, name; protected = protected_dirs)
+            r.ok || return fail("Not saved: " * r.message; refused = true)
+            kind === :map && explorer_makie.save_cropped(r.file, fig, (ax_map, cbar))
+            kind === :seasonal && explorer_makie.save_cropped(r.file, fig, (ax_season,))
+            kind === :dashboard && explorer_makie.save_dashboard(r.file, fig)
+            kind === :dashboard_clean && save_clean(r.file)
+            kind === :data && explorer_core.write_snapshot(r.file, snap, jld2)
+            return (ok = true, message = "Saved " * basename(r.file), file = r.file, refused = false)
+        catch e
+            return fail("Not saved: " * first(sprint(showerror, e), 200))
+        end
+    end
+    for k in keys(export_btns)
+        on(export_btns[k].clicks) do _
+            if export_busy[]
+                notice!(:refusal, export_btns[k].label[] * ": an export is already running.")
+                return nothing
+            end
+            export_busy[] = true; map_status[] = "Saving ..."
+            @async try      # a task of its own: rendering a WGL figure waits for the browser, which must not block this callback
+                res = run_export(k); label = export_btns[k].label[]
+                if res.ok
+                    last_export[] = res.file; map_status[] = res.message
+                    log_activity!(:info, "saved " * explorer_core.clip_path(basename(res.file), 40))      # the file name only; Details has the folder
+                else
+                    notice!(res.refused ? :refusal : :warning, label * ": " * explorer_core.clip_paths_in(res.message, 40))
+                end
+            finally
+                export_busy[] = false
+            end
+            return nothing
+        end
+    end
+    update_details!()                                                                               # now that the output folder and the last export exist
 
     # ---- controls to state ----
     on(product_menu.selection) do i
@@ -359,7 +464,8 @@ function build_ecco_explorer(; adapter, product = nothing, statistic = "mean", m
     load_map!()
     select_at!(lon, lat; log = false)
 
-    handles = (; group_btns, open_group, details_text, details_win, activity_win, activity_lines_obs, update_details!, nrec, tools, loc_box, set_loc_text!, go_to_location!, pending_xy, g_sel, product_menu, stat_menu, month_menu, month_label, cmap_menu, centre = centre_obs, centre_box, set_centre!, apply_centre!, select_at!, load_map!, product_sel, stat_sel, month_sel,
+    handles = (; export_btns, run_export, export_map_name, export_seasonal_name, export_dashboard_name, export_data_name, data_snapshot, last_export, export_busy, out_check, protected_dirs, status_line,
+               group_index = (exports = I_EXP, details = I_DET, activity = I_ACT), group_btns, open_group, details_text, details_win, activity_win, activity_lines_obs, update_details!, nrec, tools, loc_box, set_loc_text!, go_to_location!, pending_xy, g_sel, product_menu, stat_menu, month_menu, month_label, cmap_menu, centre = centre_obs, centre_box, set_centre!, apply_centre!, select_at!, load_map!, product_sel, stat_sel, month_sel,
                point_obs, req_state, req_xy, cell_xy, season_x, season_y, mean_y, month_mark, land_label, land_msg, map_status, activity, notice!, log_activity!, hm, cbar, frame_state,
                map_obs, cmap, names_short, names_long, axis, controls)
     return (; fig, ax_map, ax_season, handles)

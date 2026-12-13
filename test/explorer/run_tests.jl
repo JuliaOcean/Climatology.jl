@@ -24,7 +24,7 @@ const TIERS = [
     (name = "core", needs = ["Climatology"], files = ["test_explorer_frame.jl", "test_oisst_source.jl"]),
     (name = "core", needs = ["Climatology"], files = ["test_explorer_core.jl", "test_oisst_native_plan.jl", "test_time_axes.jl"]),
     (name = "adapter", needs = ["Climatology", "NCDatasets"], files = ["test_oisst_adapter.jl"]),    # test_fixtures.jl writes a small NetCDF file
-    (name = "ecco", needs = ["Climatology"], files = ["test_ecco_adapter.jl"]),                     # ECCO adapter, synthetic grid and fake loader; a real folder only with ENV["ECCO_STDIAGS_PATH"]
+    (name = "ecco", needs = ["Climatology"], files = ["test_ecco_adapter.jl", "test_ecco_export.jl"]),                     # ECCO adapter, synthetic grid and fake loader; a real folder only with ENV["ECCO_STDIAGS_PATH"]
     (name = "native", needs = ["Climatology", "Zarr"], files = ["test_oisst_native_region.jl"]),
     (name = "native", needs = ["Climatology", "Zarr", "NCDatasets"], files = ["test_oisst_native_write.jl"]),   # write_store and verify_store on small NetCDF files
     (name = "makie", needs = ["WGLMakie"], files = ["test_explorer_makie.jl"]),
