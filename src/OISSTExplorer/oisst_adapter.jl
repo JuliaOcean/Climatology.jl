@@ -16,10 +16,10 @@
 module OISSTAdapter
 
 using Dates
-import ...Climatology.TimeAxes: decimal_year
+import ...Climatology.TimeAxes: TimeAxis, Gregorian, decimal_year
 import ...Climatology: SST_FILES, SST_coarse_grain, SST_timeseries   # three dots: OISSTAdapter -> OISSTExplorer -> Climatology (the package being loaded)
 
-export OISSTAdapterData, map_sources, map_check, map_field, zarr_clamp, zarr_coverage, newer_file_days, start_index, clim_month, clim_weights, clim_field, point_series_sources, point_series,
+export OISSTAdapterData, time_axis, map_sources, map_check, map_field, zarr_clamp, zarr_coverage, newer_file_days, start_index, clim_month, clim_weights, clim_field, point_series_sources, point_series,
        region_series_check, region_series, REGION_MAX_CELLS, snapshot_meta
 
 """
@@ -34,9 +34,14 @@ table, both only needed by `point_series`.
 The three keyword functions are the Climatology.jl entry points the adapter calls, named so that tests can pass
 fakes in (nothing in Climatology is ever redefined): `calc(series_or_key, list; gdf)` (climatology, anomaly, 90th
 percentile), `box_series(lon, lat, gdf)` and `map_data(; variable, file, file_climatology)`.
+
+The time axis of the files is built once, here, from `days.dates` (see [`time_axis`](@ref)): a `TimeAxes.TimeAxis` with the declared step `Day(1)`, so that
+days missing from the record are gaps and not an error. The dates must be sorted and unique, as `SST_FILES.local_days` gives them; an `ArgumentError` says so otherwise.
+The `preliminary` flags stay in `days`.
 """
 struct OISSTAdapterData{D,N}
     days::D
+    axis::TimeAxis{Date,Gregorian}
     native::N
     file_climatology::String
     clim::Dict{Int,Matrix{Float32}}      # month => climatology, read once per month
@@ -48,7 +53,20 @@ struct OISSTAdapterData{D,N}
 end
 OISSTAdapterData(; days, native, file_climatology, list = nothing, gdf = nothing,
                  calc = SST_timeseries.calc, box_series = SST_coarse_grain.point_series, map_data = SST_FILES.map_data) =
-    OISSTAdapterData(days, native, String(file_climatology), Dict{Int,Matrix{Float32}}(), list, gdf, calc, box_series, map_data)
+    OISSTAdapterData(days, files_axis(days.dates), native, String(file_climatology), Dict{Int,Matrix{Float32}}(), list, gdf, calc, box_series, map_data)
+
+# The dates come from the file names (`oisst-avhrr-v02r01.YYYYMMDD.nc`), parsed by `SST_FILES.local_days`: not decoded from a time variable (so not `:decoded`) and
+# not assumed. `:raw_plus_descriptor` is the closest of the three values: the raw text of the name plus a descriptor (the pattern). The source text says so.
+files_axis(dates) = TimeAxis(dates; step = Day(1), provenance = :raw_plus_descriptor,
+                             source = "dates parsed from the file names oisst-avhrr-v02r01.YYYYMMDD.nc (SST_FILES.local_days)")
+
+"""
+    time_axis(a::OISSTAdapterData) -> TimeAxes.TimeAxis
+
+The time axis of the OISST files (the days the slider runs over), built once when `a` was made: the stamps are the sorted `days.dates`, the step is the declared
+`Day(1)`, and days missing from the record are `gaps(axis)`. This is not the Zarr axis (`a.native.store.dates`), which is kept apart.
+"""
+time_axis(a::OISSTAdapterData) = a.axis
 
 # Zarr first (and the start-up default) when the store opened, else the NetCDF files only.
 map_sources(a::OISSTAdapterData) = a.native.store === nothing ? [:files] : [:zarr, :files]

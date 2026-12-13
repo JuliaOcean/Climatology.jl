@@ -15,7 +15,9 @@ import Climatology.OISSTExplorer: build_explorer   # the stub: the function belo
 _num_frame(x) = (r = round(Float64(x); digits = 3); r == round(r) ? string(Int(round(r))) : string(r))   # -340, 20, 12.5
 
 function build_explorer(; days, adapter, native, source, input_path, output_request, protected_dirs, jld2, version = "", env = ENV, centre = FRAME_CENTRE)
-    oisst_days = days; oisst_adapter = adapter; oisst_source = source   # the names the body below uses
+    oisst_adapter = adapter; oisst_source = source   # the names the body below uses
+    oisst_axis = oisst_adapter.mod.time_axis(oisst_adapter.data)   # the time axis of the files, built once in the adapter data
+    oisst_dates = oisst_axis.stamps                                # the day of each slider position (a sorted Vector{Date}); the `days` argument is no longer read here
     explorer_core = ExplorerCore; explorer_makie = ExplorerMakie
     # Layout: a landscape 2x2 dashboard, 1200 x 776, about 60 / 40 in width and in height.
     #   top left: the map and its colorbar          top right: the eight control groups (Data, Time, Locations, Display, Analysis, Export, Details, Activity)
@@ -127,7 +129,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     # animation (Play, Cycle, Speed); Locations = point, polygon and the location box (g_sel); Display = Colormap, Central longitude, Marks; Analysis = marine
     # extremes, Classify and the two contour levels.
 
-    ndays = length(oisst_days.dates)
+    ndays = length(oisst_dates)
     start_day = oisst_adapter.mod.start_index(oisst_adapter.data)   # the last Zarr day when the store opened, else the newest day
     # Vertical date slider (narrow column at the right edge of the time series): the oldest date at the bottom, the newest at the
     # top. ▲ ▼ step one day.
@@ -140,7 +142,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     # number, so the day shown while dragging is range[selected_index].
     day_live = lift((i, r) -> r[clamp(i, 1, length(r))], day_slider.selected_index, day_slider.range)
     # End labels: the first and last date the slider covers (they follow the "Dates" range).
-    slider_end(r, f) = string(oisst_days.dates[f(r)])
+    slider_end(r, f) = string(oisst_dates[f(r)])
     Label(slider_grid[1, 1], lift(r -> "newest\n" * slider_end(r, last), day_slider.range); fontsize = 9, halign = :center, justification = :center)
     Label(slider_grid[5, 1], lift(r -> slider_end(r, first) * "\noldest", day_slider.range); fontsize = 9, halign = :center, justification = :center)
     rowgap!(slider_grid, 4)
@@ -225,7 +227,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
         cut && (hi = cl.index)
         return lo, hi, cut
     end
-    finish_text(hi, cut) = "Animation finished at $(oisst_days.dates[hi])" * (cut ? " (the Zarr store ends there; choose NetCDF files for later dates)" : "")
+    finish_text(hi, cut) = "Animation finished at $(oisst_dates[hi])" * (cut ? " (the Zarr store ends there; choose NetCDF files for later dates)" : "")
     export_busy = Ref(false)         # true while an export runs (the MP4 steps the day slider, so Play must not run then)
     resumable = Ref(false)           # true after a Pause in the middle of the range: the button then says Resume
     on(playing) do p
@@ -236,7 +238,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
         playing[] || return nothing
         resumable[] = isempty(why)
         playing[] = false
-        isempty(why) && log_activity!(:info, "Animation paused at $(oisst_days.dates[day_slider.value[]])")
+        isempty(why) && log_activity!(:info, "Animation paused at $(oisst_dates[day_slider.value[]])")
         return nothing
     end
     function start_play!()
@@ -249,14 +251,14 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
         end
         lo, hi, _ = play_bounds()
         if lo >= hi
-            notice!(:refusal, "Animation: fewer than two days to play ($(oisst_days.dates[lo]) to $(oisst_days.dates[hi])).")
+            notice!(:refusal, "Animation: fewer than two days to play ($(oisst_dates[lo]) to $(oisst_dates[hi])).")
             return nothing
         end
         day_slider.value[] >= hi && set_close_to!(day_slider, lo)   # at the end: start from the first day of the range
         play_epoch[] += 1; epoch = play_epoch[]
         was_paused = resumable[]
         resumable[] = false; playing[] = true
-        log_activity!(:info, "Animation $(was_paused ? "resumed" : "started") at $(oisst_days.dates[day_slider.value[]]): $(explorer_core.play_speed_text(play_speed[].fps, play_speed[].step))")
+        log_activity!(:info, "Animation $(was_paused ? "resumed" : "started") at $(oisst_dates[day_slider.value[]]): $(explorer_core.play_speed_text(play_speed[].fps, play_speed[].step))")
         @async try
             while playing[] && play_epoch[] == epoch
                 t0 = time()
@@ -266,7 +268,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
                 if a === :finished
                     if cycle_toggle.active[] && lo < hi
                         target = lo        # back to the first day (logged once per run: the same message in a row is not repeated)
-                        log_activity!(:info, "Animation cycles back to $(oisst_days.dates[lo])"; dedupe = true)
+                        log_activity!(:info, "Animation cycles back to $(oisst_dates[lo])"; dedupe = true)
                     else
                         resumable[] = false; playing[] = false
                         log_activity!(:info, finish_text(day_slider.value[], cut))
@@ -275,7 +277,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
                 end
                 set_close_to!(day_slider, target)   # commits the day and loads its map in this call
                 shown = map_shown[].date
-                if day_slider.value[] != target || shown != oisst_days.dates[day_slider.value[]]
+                if day_slider.value[] != target || shown != oisst_dates[day_slider.value[]]
                     why = map_status[]          # the clamp or the refusal message of that frame
                     resumable[] = false; playing[] = false
                     log_activity!(:warning, "Animation stopped at $(shown === nothing ? "no map" : shown)" * (isempty(why) ? "" : ": " * why))
@@ -317,7 +319,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     clamping = Ref(false)                          # true while load_day! moves the slider to the last Zarr day (the move calls load_day! again, which must not clamp again)
     map_loaded = Observable{Any}(nothing)           # (day index, source) of the map on screen, set only after that map loaded: the contours follow it, so map and contours show the same day
     function load_day!(i, variable, source)
-        if clamping[] && map_shown[] == (date = oisst_days.dates[i], variable = variable) && map_used[] === source
+        if clamping[] && map_shown[] == (date = oisst_dates[i], variable = variable) && map_used[] === source
             refusal[] = explorer_core.refusal_transition(refusal[], nothing)[2]   # the map asked for is already on screen (a clamp back to the last Zarr day): no second read
             return nothing
         end
@@ -329,7 +331,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
             finally
                 clamping[] = false
             end
-            if map_shown[].date == oisst_days.dates[cl.index]   # the nested call loaded it; otherwise leave the message it wrote (a read error)
+            if map_shown[].date == oisst_dates[cl.index]   # the nested call loaded it; otherwise leave the message it wrote (a read error)
                 map_status[] = cl.message; clamp_text[] = cl.message
                 log_activity!(:info, cl.message; dedupe = true)
             end
@@ -348,15 +350,15 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
             map_obs.colorrange[] = r.colorrange
             map_obs.default_colormap[] = r.colormap   # a colormap menu choice still takes precedence
             map_obs.units[] = "degC"
-            map_obs.title[] = explorer_core.map_title(variable, oisst_days.dates[i])   # quantity and day; the source and definition are in Details
+            map_obs.title[] = explorer_core.map_title(variable, oisst_dates[i])   # quantity and day; the source and definition are in Details
             map_used[] = r.used
-            map_shown[] = (date = oisst_days.dates[i], variable = variable)
+            map_shown[] = (date = oisst_dates[i], variable = variable)
             map_obs.z[] = r.field   # last: data arrives with its range
             refusal[] = explorer_core.refusal_transition(refusal[], nothing)[2]   # a loaded map ends the refusal state
             (map_status[] == refusal_msg[] || map_status[] == clamp_text[] || map_status[] == read_error_msg[]) && (map_status[] = "")   # a refusal, clamp or read-error message goes away with the map that replaces it
             loaded = true
         catch e   # a real read error (the only warning left): the map on screen stays, and so do the contours
-            read_error_msg[] = "Could not read $(oisst_days.dates[i]) ($(variable)) from $(source === :zarr ? "the Zarr store" : "the NetCDF files"): " * first(sprint(showerror, e), 150)
+            read_error_msg[] = "Could not read $(oisst_dates[i]) ($(variable)) from $(source === :zarr ? "the Zarr store" : "the NetCDF files"): " * first(sprint(showerror, e), 150)
             notice!(:warning, read_error_msg[]; dedupe = true)
         end
         loaded && (map_loaded[] = (i, source))   # outside the try: a contour problem is reported as one, not as a failed map
@@ -379,7 +381,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
         for (o, level, info) in ((ov[1], anom_level[], anom_info), (ov[2], sst_level[], sst_info))
             err = explorer_makie.update_overlay!(overlay_fields, o, level, info, (i, src), overlay_field)
             err === nothing ||
-                notice!(:warning, "Contour field for $(oisst_days.dates[i]) could not be read: " * first(sprint(showerror, err), 150); dedupe = true)
+                notice!(:warning, "Contour field for $(oisst_dates[i]) could not be read: " * first(sprint(showerror, err), 150); dedupe = true)
         end
         return nothing
     end
@@ -528,13 +530,13 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
         syncing_range[] = false
     end
     function apply_range!(txt)
-        r = explorer_core.resolve_range(txt, oisst_days.dates)   # the rules live in explorer_core.jl
+        r = explorer_core.resolve_range(txt, oisst_dates)   # the rules live in explorer_core.jl
         if r.kind === :full
             view_range[] = nothing
             day_slider.range[] = 1:ndays
             set_range_text!("")
         elseif r.kind === :range
-            days = oisst_days.dates
+            days = oisst_dates
             view_range[] = (days[r.lo], days[r.hi])
             day_slider.range[] = r.lo:r.hi      # the committed day moves to the nearest end if it falls outside
             set_range_text!("$(days[r.lo]), $(days[r.hi])")
@@ -726,12 +728,12 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
     hlines!(ax_ts, 0; color = :gray50, visible = zero_visible)   # zero line only while an anomaly is the primary series
     # Selected-date rule: follows the day slider live (also while dragging, before the map is read), so it persists
     # across location, smoothing, field and source changes.
-    date_x = lift(i -> [decimal_year(oisst_days.dates[i])], day_live)
+    date_x = lift(i -> [decimal_year(oisst_dates[i])], day_live)
     vlines!(ax_ts, date_x; color = :black, linewidth = 1.5, linestyle = :dash)
     # In-plot readout of the cursor date (top left of the series panel, on a light background). Whenever the map on screen is of another day (the
     # handle is being dragged, a request was refused, a read failed) the readout also names the day the map shows.
     cursor_text = lift(day_live, map_shown) do i, sh   # compared with the map ON SCREEN (map_shown), so a refused or failed load shows too
-        explorer_core.cursor_readout(oisst_days.dates[i], sh.date)
+        explorer_core.cursor_readout(oisst_dates[i], sh.date)
     end
     cursor_inset = explorer_makie.add_inset_text!(ax_ts, cursor_text; row = 1, min_chars = 42)   # 42 = the long form, "Cursor: <date>  (map shows <date>)": the box does not change width while a day loads (Play), so the next box stays
     # Where the series is (explorer_core.series_insert): a second small box on the same line, to the right of the cursor readout (so it covers no more of the
@@ -1180,7 +1182,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
             nothing
         else
             reg = region_info[]
-            cands = native.store === nothing ? [oisst_days.dates] : [native.store.dates, oisst_days.dates]   # dates only when they reproduce `tx`
+            cands = native.store === nothing ? [oisst_dates] : [native.store.dates, oisst_dates]   # dates only when they reproduce `tx`
             (; rs..., dates = explorer_core.dates_for_series(rs.tx, cands), kind = kind, place = series_where[], tag = series_tag[],
                reference = series_ref[],
                region = kind === :polygon && reg !== nothing ?
@@ -1202,7 +1204,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
             series = series, map = map,
             selection = sel === nothing ? nothing : (requested = sel.requested, cell_centre = sel.cell_centre),
             polygon = (verts = pt.(v), closed = tools.poly_closed[], frame = "display longitude, $(_num_frame(frame_edges()[1])) to $(_num_frame(frame_edges()[2])) degE, centre $(_num_frame(centre_obs[])) (map lon is the data longitude, 0 to 360 degE)"),
-            cursor = (day_commit = oisst_days.dates[day_commit[]], day_live = day_live[] isa Integer ? oisst_days.dates[day_live[]] : nothing),
+            cursor = (day_commit = oisst_dates[day_commit[]], day_live = day_live[] isa Integer ? oisst_dates[day_live[]] : nothing),
             display = (view_range = view_range[], nday = nday[], series_mode = series_mode[], series_shown = series_shown[],
                        classify = classify[], extremes_on = extremes_on.active[], map_variable = sel_variable[],
                        colormap_choice = map_obs.cmap_choice[], contour_anomaly = anom_level[], contour_sst = sst_level[]))
@@ -1215,7 +1217,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
         sp = play_speed[]
         vd = explorer_core.video_days(lo, hi, sp.step)
         vd.ok || error(vd.message)
-        name = explorer_core.export_slug("oisst_anim", sel_variable[], oisst_days.dates[first(vd.days)], "to", oisst_days.dates[last(vd.days)],
+        name = explorer_core.export_slug("oisst_anim", sel_variable[], oisst_dates[first(vd.days)], "to", oisst_dates[last(vd.days)],
             "$(_num_frame(sp.fps))fps", sp.step > 1 ? "$(sp.step)d" : "") * ".mp4"
         return (days = vd.days, fps = sp.fps, name = name)
     end
@@ -1225,7 +1227,7 @@ function build_explorer(; days, adapter, native, source, input_path, output_requ
         function set_frame!(k)
             target = plan.days[k]
             set_close_to!(day_slider, target)
-            want = oisst_days.dates[target]
+            want = oisst_dates[target]
             (day_slider.value[] == target && map_shown[].date == want) || error("frame $(k) (day $(want)) could not be shown: " * (isempty(map_status[]) ? "no reason given" : map_status[]))
         end
         try

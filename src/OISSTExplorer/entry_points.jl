@@ -13,7 +13,7 @@ import ..Climatology: SST_FILES, SST_coarse_grain, JLD2
 The interactive OISST Explorer figure as a function. Needs Makie: load a backend (`using WGLMakie` or `using CairoMakie`) first. Nothing is
 displayed, read or written until a control is used.
 
-- `days`: `(dates, files, ...)` of the daily files (`SST_FILES.local_days`); only `dates` is read here.
+- `days`: `(dates, files, ...)` of the daily files (`SST_FILES.local_days`). Not read by the figure any more: the days on the slider are the time axis of the adapter data (`time_axis(adapter.data)`, built from the same `days`), so pass the same `days` to both.
 - `adapter`: `(mod, data)`, the OISST adapter module and its data (`OISSTAdapter`); all data access goes through it.
 - `native`: `(store, error, ...)` the description of the Zarr store; `source`: `(mode, zarr_dir, ...)` from `OISSTSource`; `input_path`: the daily-files folder.
 - `output_request`: `(dir, chosen_by)` and `protected_dirs`: the output folder and the data folders it must stay away from (`validate_output_dir`).

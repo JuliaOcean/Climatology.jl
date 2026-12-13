@@ -48,6 +48,25 @@ const GROUPS = ["Data", "Time", "Locations", "Display", "Analysis", "Export", "D
     app2 = build(); @test app2.fig !== app.fig && app2.handles.map_shown[].date == h.map_shown[].date
 end
 
+@testset "build_explorer: the days on the slider are the adapter's time axis (S3a), not the `days` argument" begin
+    kw = app_kwargs()
+    ax = Climatology.TimeAxes
+    @test ax.TimeAxis === typeof(Climatology.OISSTExplorer.OISSTAdapter.time_axis(kw.adapter.data)).name.wrapper
+    h = build_explorer(; kw..., jld2 = Climatology.JLD2).handles
+    @test h.day_slider.range[] == 1:length(Climatology.OISSTExplorer.OISSTAdapter.time_axis(kw.adapter.data))
+    # the same adapter data with a `days` argument that disagrees (a shorter list): the slider still follows the adapter's axis
+    short = (; kw..., days = (dates = kw.days.dates[1:3], files = kw.days.files[1:3]))
+    hs = build_explorer(; short..., jld2= Climatology.JLD2).handles
+    @test hs.day_slider.range[] == 1:9 && hs.day_slider.range[] == h.day_slider.range[]
+    # a record with a missing day builds, with the slider over the days that exist
+    d9 = kw.days.dates; hole = d9[[1, 2, 3, 5, 6, 7, 8, 9]]                           # 2020-01-31 is not in the record
+    data = Climatology.OISSTExplorer.OISSTAdapter.OISSTAdapterData(; days = (dates = hole, files = ["f$(k).nc" for k in 1:8], preliminary = falses(8)), native = kw.native,
+        file_climatology = kw.adapter.data.file_climatology, calc = kw.adapter.data.calc, box_series = kw.adapter.data.box_series, map_data = kw.adapter.data.map_data)
+    @test ax.gaps(Climatology.OISSTExplorer.OISSTAdapter.time_axis(data)) == [d9[4]]
+    hg = build_explorer(; kw..., adapter = (mod = kw.adapter.mod, data = data), jld2 = Climatology.JLD2).handles
+    @test hg.day_slider.range[] == 1:8
+end
+
 @testset "build_explorer: the eight control groups, Locations open at the start" begin
     h = build().handles
     @test length(h.group_btns) == 8
